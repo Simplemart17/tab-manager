@@ -18,6 +18,7 @@ function generateUuid() {
 import dragDropService from "../services/dragdrop.js";
 import searchService from "../services/search.js";
 import searchFilters from "../components/search-filters.js";
+import smartGroupingService from "../services/smart-grouping.js";
 
 // Icon definitions for spaces
 const SPACE_ICONS = {
@@ -236,6 +237,13 @@ const bulkSelectedCount = document.getElementById("bulk-selected-count");
 const bulkDeselectAllBtn = document.getElementById("bulk-deselect-all");
 const bulkSaveTabsBtn = document.getElementById("bulk-save-tabs");
 const bulkDeleteTabsBtn = document.getElementById("bulk-delete-tabs");
+
+// Smart Group Modal
+const smartGroupModal = document.getElementById("smart-group-modal");
+const smartGroupList = document.getElementById("smart-group-list");
+const cancelSmartGroupBtn = document.getElementById("cancel-smart-group");
+const confirmSmartGroupBtn = document.getElementById("confirm-smart-group");
+let suggestedGroups = [];
 
 // State
 let currentTabs = [];
@@ -1109,6 +1117,36 @@ function createTabCard(tab) {
     showSaveModal([tab]);
   });
 
+  const suspendBtn = document.createElement("button");
+  suspendBtn.className = "tab-card-btn suspend";
+  suspendBtn.innerHTML = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+    </svg>
+  `;
+  suspendBtn.title = "Suspend tab (free memory)";
+  
+  if (tab.discarded) {
+    suspendBtn.style.color = "var(--warning-color)";
+    suspendBtn.style.opacity = "1";
+    card.classList.add("discarded");
+  }
+
+  suspendBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    chrome.tabs.discard(tab.id, (discardedTab) => {
+       if (chrome.runtime.lastError) {
+         console.error(chrome.runtime.lastError);
+         return;
+       }
+       // Update UI
+       card.classList.add("discarded");
+       suspendBtn.style.color = "var(--warning-color)";
+       suspendBtn.style.opacity = "1";
+       showNotification("Tab suspended to save memory", "success");
+    });
+  });
+
   const closeBtn = document.createElement("button");
   closeBtn.className = "tab-card-btn close";
   closeBtn.innerHTML = `
@@ -1125,6 +1163,7 @@ function createTabCard(tab) {
   });
 
   actions.appendChild(saveBtn);
+  actions.appendChild(suspendBtn);
   actions.appendChild(closeBtn);
 
   card.appendChild(favicon);
@@ -1172,6 +1211,21 @@ function initializeIconPicker(gridElement, inputElement, selectedIcon = 'briefca
 
 // Set up event listeners
 function setupEventListeners() {
+  // Keyboard Shortcuts
+  document.addEventListener("keydown", (e) => {
+    // Search: Cmd+K or Ctrl+K
+    if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      e.preventDefault();
+      searchInput.focus();
+    }
+    
+    // Smart Group: Cmd+Shift+A (Auto-group)
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      showSmartGroupModal();
+    }
+  });
+
   // Search
   searchInput.addEventListener("keyup", (e) => {
     if (e.key === "Enter") {
@@ -1396,6 +1450,27 @@ function setupEventListeners() {
   bulkDeleteTabsBtn.addEventListener("click", () => {
     deleteBulkSelectedTabs();
   });
+
+  // Smart Group button
+  const smartGroupBtn = document.getElementById("smart-group-btn");
+  if (smartGroupBtn) {
+    smartGroupBtn.addEventListener("click", () => {
+      showSmartGroupModal();
+    });
+  }
+
+  // Smart Group Modal buttons
+  if (cancelSmartGroupBtn) {
+    cancelSmartGroupBtn.addEventListener("click", () => {
+      hideSmartGroupModal();
+    });
+  }
+
+  if (confirmSmartGroupBtn) {
+    confirmSmartGroupBtn.addEventListener("click", () => {
+      saveSmartGroups();
+    });
+  }
 
   // Setup workspace items click events
   const workspaceItems = workspacesList.querySelectorAll(".sidebar-item");
@@ -2503,5 +2578,187 @@ async function deleteBulkSelectedTabs() {
   } catch (error) {
     console.error("Error deleting bulk tabs:", error);
     alert("Error deleting tabs. Please try again.");
+  }
+}
+
+function showSmartGroupModal() {
+  chrome.tabs.query({}, async (tabs) => {
+    // Filter out the current tab (new tab page)
+    const validTabs = tabs.filter((tab) => !tab.url.includes("chrome://newtab"));
+    
+    suggestedGroups = smartGroupingService.suggestGroups(validTabs);
+    
+    if (suggestedGroups.length === 0) {
+      showNotification("No smart groups found. Try opening more tabs from the same site!", "warning");
+      return;
+    }
+
+    // Populate workspace selector
+    const spaceSelect = document.getElementById("smart-group-space");
+    if (spaceSelect) {
+      spaceSelect.innerHTML = "";
+      const spaces = await dataService.getSpaces();
+      spaces.forEach(space => {
+        const option = document.createElement("option");
+        option.value = space.id;
+        option.textContent = space.name;
+        spaceSelect.appendChild(option);
+      });
+      // Default to active workspace
+      if (activeWorkspace) {
+        spaceSelect.value = activeWorkspace;
+      }
+    }
+
+    renderSmartGroups();
+    smartGroupModal.classList.add("show");
+  });
+}
+
+function hideSmartGroupModal() {
+  smartGroupModal.classList.remove("show");
+  suggestedGroups = [];
+}
+
+function renderSmartGroups() {
+  smartGroupList.innerHTML = "";
+  
+  suggestedGroups.forEach((group, index) => {
+    const groupEl = document.createElement("div");
+    groupEl.className = "smart-group-item";
+    
+    const header = document.createElement("div");
+    header.className = "smart-group-header";
+    
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.id = `smart-group-${index}`;
+    checkbox.checked = true; // Default to selected
+    checkbox.dataset.groupIndex = index;
+    
+    const label = document.createElement("label");
+    label.htmlFor = `smart-group-${index}`;
+    label.className = "smart-group-label";
+    
+    const typeLabel = group.type === 'domain' ? 'Site' : 'Topic';
+    label.innerHTML = `
+      <div class="smart-group-info">
+        <strong>${group.name}</strong>
+        <span class="smart-group-meta">${group.tabs.length} tabs • ${typeLabel}</span>
+      </div>
+    `;
+    
+    // Expand/Collapse toggle
+    const toggleBtn = document.createElement("button");
+    toggleBtn.className = "smart-group-toggle";
+    toggleBtn.innerHTML = `
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="6 9 12 15 18 9"></polyline>
+      </svg>
+    `;
+    toggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault(); // Prevent checkbox toggle
+      groupEl.classList.toggle("expanded");
+    });
+    
+    header.appendChild(checkbox);
+    // Put label (info) in the middle
+    header.appendChild(label);
+    // Toggle button on the far right
+    header.appendChild(toggleBtn);
+    
+    // Detailed list of tabs (collapsible)
+    const details = document.createElement("div");
+    details.className = "smart-group-details";
+    
+    group.tabs.forEach(tab => {
+      const tabItem = document.createElement("div");
+      tabItem.className = "smart-group-tab";
+      
+      const img = document.createElement("img");
+      img.className = "smart-group-tab-icon";
+      // Use fallback logic for favicon
+      if (tab.favIconUrl) {
+        img.src = tab.favIconUrl;
+        img.onerror = () => { img.src = getDefaultIconPath(); };
+      } else {
+        img.src = getDefaultIconPath();
+      }
+      
+      const tabTitle = document.createElement("span");
+      tabTitle.className = "smart-group-tab-title";
+      tabTitle.textContent = tab.title;
+      tabTitle.title = tab.title; // Tooltip
+      
+      tabItem.appendChild(img);
+      tabItem.appendChild(tabTitle);
+      details.appendChild(tabItem);
+    });
+    
+    groupEl.appendChild(header);
+    groupEl.appendChild(details);
+    smartGroupList.appendChild(groupEl);
+  });
+}
+
+async function saveSmartGroups() {
+  const checkboxes = smartGroupList.querySelectorAll("input[type='checkbox']:checked");
+  const selectedIndices = Array.from(checkboxes).map(cb => parseInt(cb.dataset.groupIndex));
+  
+  if (selectedIndices.length === 0) {
+    alert("Please select at least one group to save");
+    return;
+  }
+  
+  try {
+    // Get selected workspace
+    const spaceSelect = document.getElementById("smart-group-space");
+    let spaceId = spaceSelect ? spaceSelect.value : activeWorkspace;
+    
+    // Ensure default space if none selected
+    if (!spaceId) {
+      const spaces = await dataService.getSpaces();
+      if (spaces.length > 0) {
+        spaceId = spaces[0].id;
+      } else {
+        await dataService.ensureDefaultSpace();
+        const newSpaces = await dataService.getSpaces();
+        spaceId = newSpaces[0].id;
+      }
+    }
+    
+    let savedCount = 0;
+    let tabsToClose = [];
+    
+    for (const index of selectedIndices) {
+      const group = suggestedGroups[index];
+      
+      const tabsToSave = group.tabs.map(tab => ({
+        id: generateUuid(),
+        url: tab.url,
+        title: tab.title,
+        favicon: tab.favIconUrl || getDefaultIconPath()
+      }));
+      
+      await dataService.createCollection(group.name, spaceId, tabsToSave);
+      savedCount++;
+      
+      // Collect tabs to close
+      group.tabs.forEach(tab => tabsToClose.push(tab.id));
+    }
+    
+    // Ask if user wants to close the grouped tabs
+    if (confirm(`Saved ${savedCount} groups. Do you want to close these ${tabsToClose.length} tabs now?`)) {
+      chrome.tabs.remove(tabsToClose);
+    }
+    
+    await loadCollections();
+    hideSmartGroupModal();
+    showNotification(`Created ${savedCount} smart collections successfully`);
+    
+  } catch (error) {
+    console.error("Error saving smart groups:", error);
+    alert("Error saving smart groups. Please try again.");
   }
 }
