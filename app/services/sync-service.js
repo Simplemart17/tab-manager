@@ -188,6 +188,7 @@ async function _syncAllImpl() {
       user_id: user.id,
       workspace_id: wsId,
       name: coll.name || 'Untitled',
+      note: coll.note || null,
       created_at: coll.createdAt ? new Date(coll.createdAt).toISOString() : nowIso(),
       updated_at: coll.updatedAt ? new Date(coll.updatedAt).toISOString() : nowIso(),
     };
@@ -324,7 +325,7 @@ export async function pullAll() {
   // Pull collections (include workspace_id)
   const { data: collRows, error: collErr } = await supabase
     .from('collections')
-    .select('id,name,workspace_id,created_at,updated_at')
+    .select('id,name,note,workspace_id,created_at,updated_at')
     .eq('user_id', user.id);
   if (collErr) return { ok: false, reason: collErr.message };
 
@@ -374,6 +375,7 @@ export async function pullAll() {
         const coll = {
           id: c.id,
           name: c.name,
+          note: c.note || '',
           spaceId,
           tabs,
           createdAt: c.created_at ? new Date(c.created_at).getTime() : Date.now(),
@@ -387,6 +389,7 @@ export async function pullAll() {
       const coll = {
         id: c.id,
         name: c.name,
+        note: c.note || '',
         spaceId,
         tabs,
         createdAt: c.created_at ? new Date(c.created_at).getTime() : Date.now(),
