@@ -2468,3 +2468,19 @@ html, body {
   margin-left: 4px;
   font-weight: bold;
 }
+
+/* Collection Note Styles */
+.collection-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+  background-color: var(--background-color);
+  padding: 8px 12px;
+  margin: 0 16px 12px;
+  border-radius: 4px;
+  border-left: 3px solid var(--primary-color);
+  line-height: 1.5;
+}
+
+.collection-action-btn.note.active {
+  color: var(--primary-color);
+}

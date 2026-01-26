@@ -805,6 +805,7 @@ function createCollectionGroup(collection) {
   // Rename button
   const renameBtn = document.createElement("button");
   renameBtn.className = "collection-action-btn";
+  renameBtn.title = "Rename collection";
   renameBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -815,6 +816,26 @@ function createCollectionGroup(collection) {
   renameBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     showRenameCollectionModal(collection);
+  });
+
+  // Note button
+  const noteBtn = document.createElement("button");
+  noteBtn.className = "collection-action-btn note";
+  noteBtn.title = "Edit note";
+  if (collection.note) noteBtn.classList.add("active");
+  noteBtn.innerHTML = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+      <polyline points="14 2 14 8 20 8"></polyline>
+      <line x1="16" y1="13" x2="8" y2="13"></line>
+      <line x1="16" y1="17" x2="8" y2="17"></line>
+      <polyline points="10 9 9 9 8 9"></polyline>
+    </svg>
+  `;
+
+  noteBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    showCollectionNoteModal(collection);
   });
 
   // Deduplicate button
@@ -849,6 +870,7 @@ function createCollectionGroup(collection) {
   });
 
   actionsDiv.appendChild(renameBtn);
+  actionsDiv.appendChild(noteBtn);
   actionsDiv.appendChild(dedupeBtn);
   actionsDiv.appendChild(deleteBtn);
 
@@ -885,6 +907,19 @@ function createCollectionGroup(collection) {
   }
 
   group.appendChild(header);
+
+  // Create note container
+  const noteContainer = document.createElement("div");
+  noteContainer.className = "collection-note";
+  if (collection.note) {
+    noteContainer.textContent = collection.note;
+    // Basic formatting: preserve newlines
+    noteContainer.style.whiteSpace = "pre-wrap"; 
+  } else {
+    noteContainer.style.display = "none";
+  }
+  group.appendChild(noteContainer);
+
   group.appendChild(content);
 
   // Set the border color based on workspace
@@ -2761,5 +2796,46 @@ async function saveSmartGroups() {
   } catch (error) {
     console.error("Error saving smart groups:", error);
     alert("Error saving smart groups. Please try again.");
+  }
+}
+
+// Collection Note Functions
+const collectionNoteModal = document.getElementById("collection-note-modal");
+const collectionNoteInput = document.getElementById("collection-note-input");
+const cancelCollectionNoteBtn = document.getElementById("cancel-collection-note");
+const saveCollectionNoteBtn = document.getElementById("save-collection-note");
+let currentCollectionForNote = null;
+
+if (collectionNoteModal) {
+  cancelCollectionNoteBtn.addEventListener("click", hideCollectionNoteModal);
+  saveCollectionNoteBtn.addEventListener("click", saveCollectionNote);
+}
+
+function showCollectionNoteModal(collection) {
+  currentCollectionForNote = collection;
+  collectionNoteInput.value = collection.note || "";
+  collectionNoteModal.classList.add("show");
+  // Auto-focus
+  setTimeout(() => collectionNoteInput.focus(), 100);
+}
+
+function hideCollectionNoteModal() {
+  collectionNoteModal.classList.remove("show");
+  currentCollectionForNote = null;
+}
+
+async function saveCollectionNote() {
+  if (!currentCollectionForNote) return;
+  
+  const note = collectionNoteInput.value.trim();
+  
+  try {
+    await dataService.updateCollection(currentCollectionForNote.id, { note });
+    await loadCollections();
+    hideCollectionNoteModal();
+    showNotification("Note saved successfully");
+  } catch (error) {
+    console.error("Error saving note:", error);
+    showNotification("Error saving note", "error");
   }
 }
