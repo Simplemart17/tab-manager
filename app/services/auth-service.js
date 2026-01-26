@@ -50,14 +50,14 @@ export async function getSession() {
     
     // If session is null but no error, try to refresh
     if (!data?.session && !error) {
-      console.log('No session found, attempting to refresh...');
+      // console.log('No session found, attempting to refresh...');
       const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
       if (refreshData?.session) {
-        console.log('Session refreshed successfully');
+        // console.log('Session refreshed successfully');
         return { data: refreshData, error: null };
       }
       if (refreshError) {
-        console.log('Session refresh failed:', refreshError.message);
+        // console.log('Session refresh failed:', refreshError.message);
       }
     }
     

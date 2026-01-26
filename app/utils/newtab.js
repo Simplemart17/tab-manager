@@ -275,7 +275,7 @@ let selectedColorTheme = "purple"; // Track selected color theme
 async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     if (!navigator.onLine) {
-      console.log("Offline mode: skipping authentication check");
+      // console.log("Offline mode: skipping authentication check");
       // Use offline logic immediately
       const result = await new Promise(resolve => {
         chrome.storage.local.get(['cachedUser'], resolve);
@@ -294,7 +294,7 @@ async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
     }
 
     try {
-      console.log(`Authentication check attempt ${attempt}/${maxRetries}`);
+      // console.log(`Authentication check attempt ${attempt}/${maxRetries}`);
 
       const sessionResp = await new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
@@ -460,7 +460,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (offlineBadge) offlineBadge.remove();
     }
 
-    console.log("User authenticated successfully:", sessionResult.user?.email);
+    // console.log("User authenticated successfully:", sessionResult.user?.email);
     // Update header user UI
     const userNameEl = document.getElementById("user-name");
     const userAvatarEl = document.getElementById("user-avatar");
@@ -1036,7 +1036,7 @@ function createCollectionTabCard(tab, collectionId) {
   favicon.src = getDefaultIconPath();
 
   // Then try to load the actual favicon if available
-  if (tab.favicon) {
+  if (tab.favicon && navigator.onLine) {
     const tempImg = new Image();
     tempImg.onload = () => {
       favicon.src = tab.favicon;
@@ -1185,17 +1185,17 @@ function createTabCard(tab) {
   favicon.src = getDefaultIconPath();
 
   // Then try to load the actual favicon if available
-  if (tab.favIconUrl) {
-    const tempImg = new Image();
-    tempImg.onload = () => {
-      favicon.src = tab.favIconUrl;
-    };
-    tempImg.onerror = () => {
-      // Keep the default icon if favicon fails to load
-      favicon.src = getDefaultIconPath();
-    };
-    tempImg.src = tab.favIconUrl;
-  }
+    if (tab.favIconUrl && navigator.onLine) {
+      const tempImg = new Image();
+      tempImg.onload = () => {
+        favicon.src = tab.favIconUrl;
+      };
+      tempImg.onerror = () => {
+        // Keep the default icon if favicon fails to load
+        favicon.src = getDefaultIconPath();
+      };
+      tempImg.src = tab.favIconUrl;
+    }
 
   // Fallback in case the above logic fails
   favicon.onerror = () => {
@@ -1780,7 +1780,7 @@ async function showSaveModal(tabs) {
     favicon.src = getDefaultIconPath();
 
     // Then try to load the actual favicon if available
-    if (tab.favIconUrl) {
+    if (tab.favIconUrl && navigator.onLine) {
       const tempImg = new Image();
       tempImg.onload = () => {
         favicon.src = tab.favIconUrl;
@@ -2787,7 +2787,7 @@ function renderSmartGroups() {
       const img = document.createElement("img");
       img.className = "smart-group-tab-icon";
       // Use fallback logic for favicon
-      if (tab.favIconUrl) {
+      if (tab.favIconUrl && navigator.onLine) {
         img.src = tab.favIconUrl;
         img.onerror = () => { img.src = getDefaultIconPath(); };
       } else {
