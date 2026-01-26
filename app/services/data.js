@@ -318,13 +318,14 @@ class DataService {
     return dbService.getCollectionsBySpace(spaceId);
   }
 
-  async createCollection(name, spaceId, tabs = []) {
+  async createCollection(name, spaceId, tabs = [], note = '') {
     await this.init();
     const collection = {
       id: generateUuid(),
       name,
       spaceId,
       tabs,
+      note,
       createdAt: Date.now(),
       updatedAt: Date.now()
     };

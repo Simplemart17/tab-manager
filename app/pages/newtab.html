@@ -118,7 +118,6 @@
       <!-- Sliding tabs pane -->
       <div id="tabs-pane" class="tabs-pane">
         <div class="tabs-pane-header">
-          <h2>Open Tabs</h2>
           <div class="tabs-actions">
             <button id="save-all-tabs-btn" class="action-btn">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -127,6 +126,13 @@
                 <polyline points="7 3 7 8 15 8"></polyline>
               </svg>
               Save All
+            </button>
+            <button id="smart-group-btn" class="action-btn" title="Auto-group tabs">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+              </svg>
+              Smart Group
+              <span class="badge-new">NEW</span>
             </button>
             <button id="close-tabs-pane" class="close-btn">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -382,6 +388,41 @@
         <div class="modal-actions">
           <button id="cancel-delete-collection" class="button secondary">Cancel</button>
           <button id="confirm-delete-collection" class="button primary danger">Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Collection Note Modal -->
+    <div id="collection-note-modal" class="modal">
+      <div class="modal-content">
+        <h3>Collection Note</h3>
+        <textarea id="collection-note-input" rows="5" placeholder="Add a note about this collection... (e.g. Project context, Todo list)" style="width: 100%; padding: 12px; border: 1px solid var(--border-color); border-radius: 4px; background-color: var(--background-color); color: var(--text-color); resize: vertical; margin-bottom: 16px; font-family: inherit;"></textarea>
+        <div class="modal-actions">
+          <button id="cancel-collection-note" class="button secondary">Cancel</button>
+          <button id="save-collection-note" class="button primary">Save Note</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Smart Group Preview Modal -->
+    <div id="smart-group-modal" class="modal">
+      <div class="modal-content large">
+        <h3>Smart Group Suggestions</h3>
+        <p>We found some ways to group your open tabs. Select the groups you want to create:</p>
+        
+        <div class="setting-item" style="margin-bottom: 16px;">
+          <label for="smart-group-space">Save to Workspace:</label>
+          <select id="smart-group-space">
+            <!-- Options will be populated via JS -->
+          </select>
+        </div>
+
+        <div id="smart-group-list" class="smart-group-list">
+          <!-- Groups will be added here -->
+        </div>
+        <div class="modal-actions">
+          <button id="cancel-smart-group" class="button secondary">Cancel</button>
+          <button id="confirm-smart-group" class="button primary">Save Selected Groups</button>
         </div>
       </div>
     </div>

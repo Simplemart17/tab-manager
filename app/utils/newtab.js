@@ -18,6 +18,7 @@ function generateUuid() {
 import dragDropService from "../services/dragdrop.js";
 import searchService from "../services/search.js";
 import searchFilters from "../components/search-filters.js";
+import smartGroupingService from "../services/smart-grouping.js";
 
 // Icon definitions for spaces
 const SPACE_ICONS = {
@@ -237,6 +238,13 @@ const bulkDeselectAllBtn = document.getElementById("bulk-deselect-all");
 const bulkSaveTabsBtn = document.getElementById("bulk-save-tabs");
 const bulkDeleteTabsBtn = document.getElementById("bulk-delete-tabs");
 
+// Smart Group Modal
+const smartGroupModal = document.getElementById("smart-group-modal");
+const smartGroupList = document.getElementById("smart-group-list");
+const cancelSmartGroupBtn = document.getElementById("cancel-smart-group");
+const confirmSmartGroupBtn = document.getElementById("confirm-smart-group");
+let suggestedGroups = [];
+
 // State
 let currentTabs = [];
 let selectedTabs = [];
@@ -266,8 +274,27 @@ let selectedColorTheme = "purple"; // Track selected color theme
  */
 async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    if (!navigator.onLine) {
+      // console.log("Offline mode: skipping authentication check");
+      // Use offline logic immediately
+      const result = await new Promise(resolve => {
+        chrome.storage.local.get(['cachedUser'], resolve);
+      });
+
+      if (result.cachedUser) {
+        return { 
+          authenticated: true, 
+          user: result.cachedUser, 
+          session: { user: result.cachedUser }, 
+          offline: true 
+        };
+      }
+      // If offline and no cached user, we can't do anything
+      return { authenticated: false, user: null, session: null };
+    }
+
     try {
-      console.log(`Authentication check attempt ${attempt}/${maxRetries}`);
+      // console.log(`Authentication check attempt ${attempt}/${maxRetries}`);
 
       const sessionResp = await new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
@@ -320,6 +347,27 @@ async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
 
   // All retries failed
   console.error("All authentication attempts failed");
+
+  // OFFLINE FALLBACK: If offline, try to use cached user
+  if (!navigator.onLine) {
+    console.log("Offline mode: checking for cached user");
+    const result = await new Promise(resolve => {
+      chrome.storage.local.get(['cachedUser'], resolve);
+    });
+
+    if (result.cachedUser) {
+      console.log("Using cached user for offline mode");
+      // Don't show notification here as it might be annoying on every check
+      // We'll let the UI indicate offline status if needed
+      return { 
+        authenticated: true, 
+        user: result.cachedUser, 
+        session: { user: result.cachedUser }, // Mock session 
+        offline: true 
+      };
+    }
+  }
+
   return { authenticated: false, user: null, session: null };
 }
 
@@ -327,6 +375,9 @@ async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
 function startSessionMonitoring() {
   // Check session every 5 minutes
   setInterval(async () => {
+    // Don't check if offline to avoid unnecessary errors
+    if (!navigator.onLine) return;
+
     try {
       const sessionResult = await checkAuthenticationWithRetry(1, 0); // Single attempt, no delay
       if (!sessionResult.authenticated) {
@@ -380,7 +431,36 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     }
 
-    console.log("User authenticated successfully:", sessionResult.user?.email);
+    if (sessionResult.offline) {
+      // Show offline indicator
+      const headerRight = document.querySelector(".header-right");
+      if (headerRight && !document.getElementById("offline-indicator")) {
+        const offlineBadge = document.createElement("div");
+        offlineBadge.id = "offline-indicator";
+        offlineBadge.className = "offline-indicator";
+        offlineBadge.innerHTML = `
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="1" y1="1" x2="23" y2="23"></line>
+            <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
+            <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
+            <path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path>
+            <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+            <line x1="12" y1="20" x2="12.01" y2="20"></line>
+          </svg>
+          <span>Offline</span>
+        `;
+        // Insert before user profile
+        const userProfile = document.getElementById("user-profile");
+        headerRight.insertBefore(offlineBadge, userProfile);
+      }
+    } else {
+      // Remove offline indicator if online
+      const offlineBadge = document.getElementById("offline-indicator");
+      if (offlineBadge) offlineBadge.remove();
+    }
+
+    // console.log("User authenticated successfully:", sessionResult.user?.email);
     // Update header user UI
     const userNameEl = document.getElementById("user-name");
     const userAvatarEl = document.getElementById("user-avatar");
@@ -797,6 +877,7 @@ function createCollectionGroup(collection) {
   // Rename button
   const renameBtn = document.createElement("button");
   renameBtn.className = "collection-action-btn";
+  renameBtn.title = "Rename collection";
   renameBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -807,6 +888,26 @@ function createCollectionGroup(collection) {
   renameBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     showRenameCollectionModal(collection);
+  });
+
+  // Note button
+  const noteBtn = document.createElement("button");
+  noteBtn.className = "collection-action-btn note";
+  noteBtn.title = "Edit note";
+  if (collection.note) noteBtn.classList.add("active");
+  noteBtn.innerHTML = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+      <polyline points="14 2 14 8 20 8"></polyline>
+      <line x1="16" y1="13" x2="8" y2="13"></line>
+      <line x1="16" y1="17" x2="8" y2="17"></line>
+      <polyline points="10 9 9 9 8 9"></polyline>
+    </svg>
+  `;
+
+  noteBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    showCollectionNoteModal(collection);
   });
 
   // Deduplicate button
@@ -841,6 +942,7 @@ function createCollectionGroup(collection) {
   });
 
   actionsDiv.appendChild(renameBtn);
+  actionsDiv.appendChild(noteBtn);
   actionsDiv.appendChild(dedupeBtn);
   actionsDiv.appendChild(deleteBtn);
 
@@ -877,6 +979,19 @@ function createCollectionGroup(collection) {
   }
 
   group.appendChild(header);
+
+  // Create note container
+  const noteContainer = document.createElement("div");
+  noteContainer.className = "collection-note";
+  if (collection.note) {
+    noteContainer.textContent = collection.note;
+    // Basic formatting: preserve newlines
+    noteContainer.style.whiteSpace = "pre-wrap"; 
+  } else {
+    noteContainer.style.display = "none";
+  }
+  group.appendChild(noteContainer);
+
   group.appendChild(content);
 
   // Set the border color based on workspace
@@ -921,7 +1036,7 @@ function createCollectionTabCard(tab, collectionId) {
   favicon.src = getDefaultIconPath();
 
   // Then try to load the actual favicon if available
-  if (tab.favicon) {
+  if (tab.favicon && navigator.onLine) {
     const tempImg = new Image();
     tempImg.onload = () => {
       favicon.src = tab.favicon;
@@ -1070,17 +1185,17 @@ function createTabCard(tab) {
   favicon.src = getDefaultIconPath();
 
   // Then try to load the actual favicon if available
-  if (tab.favIconUrl) {
-    const tempImg = new Image();
-    tempImg.onload = () => {
-      favicon.src = tab.favIconUrl;
-    };
-    tempImg.onerror = () => {
-      // Keep the default icon if favicon fails to load
-      favicon.src = getDefaultIconPath();
-    };
-    tempImg.src = tab.favIconUrl;
-  }
+    if (tab.favIconUrl && navigator.onLine) {
+      const tempImg = new Image();
+      tempImg.onload = () => {
+        favicon.src = tab.favIconUrl;
+      };
+      tempImg.onerror = () => {
+        // Keep the default icon if favicon fails to load
+        favicon.src = getDefaultIconPath();
+      };
+      tempImg.src = tab.favIconUrl;
+    }
 
   // Fallback in case the above logic fails
   favicon.onerror = () => {
@@ -1109,6 +1224,36 @@ function createTabCard(tab) {
     showSaveModal([tab]);
   });
 
+  const suspendBtn = document.createElement("button");
+  suspendBtn.className = "tab-card-btn suspend";
+  suspendBtn.innerHTML = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+    </svg>
+  `;
+  suspendBtn.title = "Suspend tab (free memory)";
+  
+  if (tab.discarded) {
+    suspendBtn.style.color = "var(--warning-color)";
+    suspendBtn.style.opacity = "1";
+    card.classList.add("discarded");
+  }
+
+  suspendBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    chrome.tabs.discard(tab.id, (discardedTab) => {
+       if (chrome.runtime.lastError) {
+         console.error(chrome.runtime.lastError);
+         return;
+       }
+       // Update UI
+       card.classList.add("discarded");
+       suspendBtn.style.color = "var(--warning-color)";
+       suspendBtn.style.opacity = "1";
+       showNotification("Tab suspended to save memory", "success");
+    });
+  });
+
   const closeBtn = document.createElement("button");
   closeBtn.className = "tab-card-btn close";
   closeBtn.innerHTML = `
@@ -1125,6 +1270,7 @@ function createTabCard(tab) {
   });
 
   actions.appendChild(saveBtn);
+  actions.appendChild(suspendBtn);
   actions.appendChild(closeBtn);
 
   card.appendChild(favicon);
@@ -1172,6 +1318,21 @@ function initializeIconPicker(gridElement, inputElement, selectedIcon = 'briefca
 
 // Set up event listeners
 function setupEventListeners() {
+  // Keyboard Shortcuts
+  document.addEventListener("keydown", (e) => {
+    // Search: Cmd+K or Ctrl+K
+    if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      e.preventDefault();
+      searchInput.focus();
+    }
+    
+    // Smart Group: Cmd+Shift+A (Auto-group)
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      showSmartGroupModal();
+    }
+  });
+
   // Search
   searchInput.addEventListener("keyup", (e) => {
     if (e.key === "Enter") {
@@ -1397,6 +1558,27 @@ function setupEventListeners() {
     deleteBulkSelectedTabs();
   });
 
+  // Smart Group button
+  const smartGroupBtn = document.getElementById("smart-group-btn");
+  if (smartGroupBtn) {
+    smartGroupBtn.addEventListener("click", () => {
+      showSmartGroupModal();
+    });
+  }
+
+  // Smart Group Modal buttons
+  if (cancelSmartGroupBtn) {
+    cancelSmartGroupBtn.addEventListener("click", () => {
+      hideSmartGroupModal();
+    });
+  }
+
+  if (confirmSmartGroupBtn) {
+    confirmSmartGroupBtn.addEventListener("click", () => {
+      saveSmartGroups();
+    });
+  }
+
   // Setup workspace items click events
   const workspaceItems = workspacesList.querySelectorAll(".sidebar-item");
   workspaceItems.forEach((item) => {
@@ -1598,7 +1780,7 @@ async function showSaveModal(tabs) {
     favicon.src = getDefaultIconPath();
 
     // Then try to load the actual favicon if available
-    if (tab.favIconUrl) {
+    if (tab.favIconUrl && navigator.onLine) {
       const tempImg = new Image();
       tempImg.onload = () => {
         favicon.src = tab.favIconUrl;
@@ -2503,5 +2685,229 @@ async function deleteBulkSelectedTabs() {
   } catch (error) {
     console.error("Error deleting bulk tabs:", error);
     alert("Error deleting tabs. Please try again.");
+  }
+}
+
+function showSmartGroupModal() {
+  chrome.tabs.query({}, async (tabs) => {
+    // Filter out the current tab (new tab page)
+    const validTabs = tabs.filter((tab) => !tab.url.includes("chrome://newtab"));
+    
+    suggestedGroups = smartGroupingService.suggestGroups(validTabs);
+    
+    if (suggestedGroups.length === 0) {
+      showNotification("No smart groups found. Try opening more tabs from the same site!", "warning");
+      return;
+    }
+
+    // Populate workspace selector
+    const spaceSelect = document.getElementById("smart-group-space");
+    if (spaceSelect) {
+      spaceSelect.innerHTML = "";
+      const spaces = await dataService.getSpaces();
+      spaces.forEach(space => {
+        const option = document.createElement("option");
+        option.value = space.id;
+        option.textContent = space.name;
+        spaceSelect.appendChild(option);
+      });
+      // Default to active workspace
+      if (activeWorkspace) {
+        spaceSelect.value = activeWorkspace;
+      }
+    }
+
+    renderSmartGroups();
+    smartGroupModal.classList.add("show");
+  });
+}
+
+function hideSmartGroupModal() {
+  smartGroupModal.classList.remove("show");
+  suggestedGroups = [];
+}
+
+function renderSmartGroups() {
+  smartGroupList.innerHTML = "";
+  
+  suggestedGroups.forEach((group, index) => {
+    const groupEl = document.createElement("div");
+    groupEl.className = "smart-group-item";
+    
+    const header = document.createElement("div");
+    header.className = "smart-group-header";
+    
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.id = `smart-group-${index}`;
+    checkbox.checked = true; // Default to selected
+    checkbox.dataset.groupIndex = index;
+    checkbox.style.width = "5%"; // Explicitly set width to 5%
+    
+    const label = document.createElement("label");
+    label.htmlFor = `smart-group-${index}`;
+    label.className = "smart-group-label";
+    
+    const typeLabel = group.type === 'domain' ? 'Site' : 'Topic';
+    label.innerHTML = `
+      <div class="smart-group-info">
+        <strong>${group.name}</strong>
+        <span class="smart-group-meta">${group.tabs.length} tabs • ${typeLabel}</span>
+      </div>
+    `;
+    
+    // Expand/Collapse toggle
+    const toggleBtn = document.createElement("button");
+    toggleBtn.className = "smart-group-toggle";
+    toggleBtn.innerHTML = `
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="6 9 12 15 18 9"></polyline>
+      </svg>
+    `;
+    toggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault(); // Prevent checkbox toggle
+      groupEl.classList.toggle("expanded");
+    });
+    
+    header.appendChild(checkbox);
+    // Put label (info) in the middle
+    header.appendChild(label);
+    // Toggle button on the far right
+    header.appendChild(toggleBtn);
+    
+    // Detailed list of tabs (collapsible)
+    const details = document.createElement("div");
+    details.className = "smart-group-details";
+    
+    group.tabs.forEach(tab => {
+      const tabItem = document.createElement("div");
+      tabItem.className = "smart-group-tab";
+      
+      const img = document.createElement("img");
+      img.className = "smart-group-tab-icon";
+      // Use fallback logic for favicon
+      if (tab.favIconUrl && navigator.onLine) {
+        img.src = tab.favIconUrl;
+        img.onerror = () => { img.src = getDefaultIconPath(); };
+      } else {
+        img.src = getDefaultIconPath();
+      }
+      
+      const tabTitle = document.createElement("span");
+      tabTitle.className = "smart-group-tab-title";
+      tabTitle.textContent = tab.title;
+      tabTitle.title = tab.title; // Tooltip
+      
+      tabItem.appendChild(img);
+      tabItem.appendChild(tabTitle);
+      details.appendChild(tabItem);
+    });
+    
+    groupEl.appendChild(header);
+    groupEl.appendChild(details);
+    smartGroupList.appendChild(groupEl);
+  });
+}
+
+async function saveSmartGroups() {
+  const checkboxes = smartGroupList.querySelectorAll("input[type='checkbox']:checked");
+  const selectedIndices = Array.from(checkboxes).map(cb => parseInt(cb.dataset.groupIndex));
+  
+  if (selectedIndices.length === 0) {
+    alert("Please select at least one group to save");
+    return;
+  }
+  
+  try {
+    // Get selected workspace
+    const spaceSelect = document.getElementById("smart-group-space");
+    let spaceId = spaceSelect ? spaceSelect.value : activeWorkspace;
+    
+    // Ensure default space if none selected
+    if (!spaceId) {
+      const spaces = await dataService.getSpaces();
+      if (spaces.length > 0) {
+        spaceId = spaces[0].id;
+      } else {
+        await dataService.ensureDefaultSpace();
+        const newSpaces = await dataService.getSpaces();
+        spaceId = newSpaces[0].id;
+      }
+    }
+    
+    let savedCount = 0;
+    let tabsToClose = [];
+    
+    for (const index of selectedIndices) {
+      const group = suggestedGroups[index];
+      
+      const tabsToSave = group.tabs.map(tab => ({
+        id: generateUuid(),
+        url: tab.url,
+        title: tab.title,
+        favicon: tab.favIconUrl || getDefaultIconPath()
+      }));
+      
+      await dataService.createCollection(group.name, spaceId, tabsToSave);
+      savedCount++;
+      
+      // Collect tabs to close
+      group.tabs.forEach(tab => tabsToClose.push(tab.id));
+    }
+    
+    // Ask if user wants to close the grouped tabs
+    if (confirm(`Saved ${savedCount} groups. Do you want to close these ${tabsToClose.length} tabs now?`)) {
+      chrome.tabs.remove(tabsToClose);
+    }
+    
+    await loadCollections();
+    hideSmartGroupModal();
+    showNotification(`Created ${savedCount} smart collections successfully`);
+    
+  } catch (error) {
+    console.error("Error saving smart groups:", error);
+    alert("Error saving smart groups. Please try again.");
+  }
+}
+
+// Collection Note Functions
+const collectionNoteModal = document.getElementById("collection-note-modal");
+const collectionNoteInput = document.getElementById("collection-note-input");
+const cancelCollectionNoteBtn = document.getElementById("cancel-collection-note");
+const saveCollectionNoteBtn = document.getElementById("save-collection-note");
+let currentCollectionForNote = null;
+
+if (collectionNoteModal) {
+  cancelCollectionNoteBtn.addEventListener("click", hideCollectionNoteModal);
+  saveCollectionNoteBtn.addEventListener("click", saveCollectionNote);
+}
+
+function showCollectionNoteModal(collection) {
+  currentCollectionForNote = collection;
+  collectionNoteInput.value = collection.note || "";
+  collectionNoteModal.classList.add("show");
+  // Auto-focus
+  setTimeout(() => collectionNoteInput.focus(), 100);
+}
+
+function hideCollectionNoteModal() {
+  collectionNoteModal.classList.remove("show");
+  currentCollectionForNote = null;
+}
+
+async function saveCollectionNote() {
+  if (!currentCollectionForNote) return;
+  
+  const note = collectionNoteInput.value.trim();
+  
+  try {
+    await dataService.updateCollection(currentCollectionForNote.id, { note });
+    await loadCollections();
+    hideCollectionNoteModal();
+    showNotification("Note saved successfully");
+  } catch (error) {
+    console.error("Error saving note:", error);
+    showNotification("Error saving note", "error");
   }
 }

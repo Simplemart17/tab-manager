@@ -62,13 +62,9 @@ git clone https://github.com/yourusername/tab-manager.git
 ## Future Enhancements
 
 - **Tab Statistics**: Add usage analytics to track tab habits
-- **Keyboard Shortcuts**: Expand keyboard navigation for power users
 - **Tab Groups Integration**: Support for Chrome's native tab groups
 - **Notes & Tags**: Add notes and tags to collections for better organization
 - **Improved Drag & Drop**: Enhanced UI for drag and drop operations
-- **Browser Sync**: Optional sync across browsers using a cloud service
-- **Performance Optimization**: Improve loading times for large collections
-- **Extension Backup**: Cloud backup option for extension data
 - **Custom Themes**: Allow users to create and share custom themes
 
 ## License
