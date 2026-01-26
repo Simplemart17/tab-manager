@@ -274,6 +274,25 @@ let selectedColorTheme = "purple"; // Track selected color theme
  */
 async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    if (!navigator.onLine) {
+      console.log("Offline mode: skipping authentication check");
+      // Use offline logic immediately
+      const result = await new Promise(resolve => {
+        chrome.storage.local.get(['cachedUser'], resolve);
+      });
+
+      if (result.cachedUser) {
+        return { 
+          authenticated: true, 
+          user: result.cachedUser, 
+          session: { user: result.cachedUser }, 
+          offline: true 
+        };
+      }
+      // If offline and no cached user, we can't do anything
+      return { authenticated: false, user: null, session: null };
+    }
+
     try {
       console.log(`Authentication check attempt ${attempt}/${maxRetries}`);
 
@@ -328,6 +347,27 @@ async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
 
   // All retries failed
   console.error("All authentication attempts failed");
+
+  // OFFLINE FALLBACK: If offline, try to use cached user
+  if (!navigator.onLine) {
+    console.log("Offline mode: checking for cached user");
+    const result = await new Promise(resolve => {
+      chrome.storage.local.get(['cachedUser'], resolve);
+    });
+
+    if (result.cachedUser) {
+      console.log("Using cached user for offline mode");
+      // Don't show notification here as it might be annoying on every check
+      // We'll let the UI indicate offline status if needed
+      return { 
+        authenticated: true, 
+        user: result.cachedUser, 
+        session: { user: result.cachedUser }, // Mock session 
+        offline: true 
+      };
+    }
+  }
+
   return { authenticated: false, user: null, session: null };
 }
 
@@ -335,6 +375,9 @@ async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
 function startSessionMonitoring() {
   // Check session every 5 minutes
   setInterval(async () => {
+    // Don't check if offline to avoid unnecessary errors
+    if (!navigator.onLine) return;
+
     try {
       const sessionResult = await checkAuthenticationWithRetry(1, 0); // Single attempt, no delay
       if (!sessionResult.authenticated) {
@@ -386,6 +429,35 @@ document.addEventListener("DOMContentLoaded", async () => {
         "app/pages/auth.html"
       );
       return;
+    }
+
+    if (sessionResult.offline) {
+      // Show offline indicator
+      const headerRight = document.querySelector(".header-right");
+      if (headerRight && !document.getElementById("offline-indicator")) {
+        const offlineBadge = document.createElement("div");
+        offlineBadge.id = "offline-indicator";
+        offlineBadge.className = "offline-indicator";
+        offlineBadge.innerHTML = `
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="1" y1="1" x2="23" y2="23"></line>
+            <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
+            <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
+            <path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path>
+            <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+            <line x1="12" y1="20" x2="12.01" y2="20"></line>
+          </svg>
+          <span>Offline</span>
+        `;
+        // Insert before user profile
+        const userProfile = document.getElementById("user-profile");
+        headerRight.insertBefore(offlineBadge, userProfile);
+      }
+    } else {
+      // Remove offline indicator if online
+      const offlineBadge = document.getElementById("offline-indicator");
+      if (offlineBadge) offlineBadge.remove();
     }
 
     console.log("User authenticated successfully:", sessionResult.user?.email);

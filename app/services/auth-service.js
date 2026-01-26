@@ -75,6 +75,8 @@ export async function validateSession(retries = 2) {
       const { data, error } = await getSession();
       
       if (data?.session?.user) {
+        // Cache user for offline access
+        chrome.storage.local.set({ cachedUser: data.session.user });
         return { valid: true, session: data.session, user: data.session.user };
       }
       
