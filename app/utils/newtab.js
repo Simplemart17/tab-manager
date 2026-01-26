@@ -2635,6 +2635,7 @@ function renderSmartGroups() {
     checkbox.id = `smart-group-${index}`;
     checkbox.checked = true; // Default to selected
     checkbox.dataset.groupIndex = index;
+    checkbox.style.width = "5%"; // Explicitly set width to 5%
     
     const label = document.createElement("label");
     label.htmlFor = `smart-group-${index}`;

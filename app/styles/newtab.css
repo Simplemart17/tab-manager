@@ -1565,6 +1565,7 @@ button[title]:hover::after {
 
 .modal-content input,
 .modal-content select {
+  width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -1868,6 +1869,7 @@ button[title]:hover::after {
 }
 
 .setting-item > select {
+  width: 100%;
   margin-top: 15px;
 }
 
