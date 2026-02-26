@@ -61,9 +61,14 @@ class SearchService {
         
         // Apply URL domain filter if specified
         if (filters.urlDomain) {
-          const url = new URL(tab.url);
-          const domain = url.hostname;
-          if (!domain.includes(filters.urlDomain.toLowerCase())) {
+          try {
+            const url = new URL(tab.url);
+            const domain = url.hostname;
+            if (!domain.includes(filters.urlDomain.toLowerCase())) {
+              continue;
+            }
+          } catch (e) {
+            // Skip tabs with malformed URLs when domain filter is active
             continue;
           }
         }

@@ -270,6 +270,17 @@ input {
 
 /* Loading state */
 .primary.loading{ opacity:0.7; pointer-events:none; }
+.primary:disabled { opacity:0.6; cursor:not-allowed; }
+
+/* Inline error message */
+.auth-error-msg {
+  min-height: 1.2em;
+  margin-top: 8px;
+  color: #ef4444;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.auth-error-msg:empty { display: none; }
 
 
 /* Notification toast for auth page */

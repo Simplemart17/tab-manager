@@ -40,9 +40,9 @@
 }
 
 :root {
-  --primary-color: #ff5c8d;
-  --primary-light: #ff7ca3;
-  --primary-dark: #e54b7b;
+  --primary-color: #914ce6;
+  --primary-light: #a76eea;
+  --primary-dark: #7a3bc9;
   --text-color: #333;
   --text-secondary: #666;
   --background-color: #f8f9fa;
@@ -58,9 +58,9 @@
 }
 
 [data-theme="dark"] {
-  --primary-color: #ff5c8d;
-  --primary-light: #ff7ca3;
-  --primary-dark: #e54b7b;
+  --primary-color: #914ce6;
+  --primary-light: #a76eea;
+  --primary-dark: #7a3bc9;
   --text-color: #e0e0e0;
   --text-secondary: #a0a0a0;
   --background-color: #1e1e2e;
@@ -454,6 +454,20 @@ body {
 
 .button.secondary:hover {
   background-color: var(--surface-color);
+}
+
+.button.danger {
+  background-color: var(--error-color);
+  color: white;
+  border: none;
+}
+.button.danger:hover { background-color: #d32f2f; }
+.button.loading { opacity: 0.7; pointer-events: none; }
+
+.confirm-modal-msg {
+  margin: 8px 0 16px;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
 }
 
 .settings-group {
