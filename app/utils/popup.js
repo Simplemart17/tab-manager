@@ -1,6 +1,7 @@
 // Popup script for Simple Tab Manager
 import dataService from '../services/data.js';
 import { generateUuid } from '../utils/uuid.js';
+import { initModalA11y } from '../components/modal-utils.js';
 
 
 
@@ -78,6 +79,8 @@ function showNotification(message, type = 'success') {
 
     const container = document.createElement('div');
     container.className = 'notification ' + type;
+    container.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    container.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
     container.textContent = message;
 
     const closeBtn = document.createElement('button');
@@ -136,6 +139,9 @@ function showConfirmModal(title, message) {
 
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
+  // Install modal focus trap / Escape / focus-restore for all .modal elements.
+  initModalA11y();
+
   // Check auth: if not signed in, open auth page in a new tab and close popup
   chrome.runtime.sendMessage({ action: 'authGetSession' }, async (resp) => {
     const signedIn = !!resp?.data?.session?.user;

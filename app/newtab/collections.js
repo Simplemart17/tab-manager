@@ -1,6 +1,6 @@
 // Collection functions for the newtab page
 
-import { showNotification, generateUuid, getDefaultIconPath } from './utils.js';
+import { showNotification, showUndoNotification, generateUuid, getDefaultIconPath } from './utils.js';
 import {
   activeWorkspace,
   isSearchActive,
@@ -63,9 +63,13 @@ export function createCollectionGroup(collection) {
   const spaceId = collection.spaceId || collection.workspace;
   let spaceColor = '#ff5c8d'; // Default color
 
-  // Create header
+  // Create header (acts as the expand/collapse control)
   const header = document.createElement('div');
   header.className = 'collection-header';
+  header.setAttribute('role', 'button');
+  header.setAttribute('tabindex', '0');
+  header.setAttribute('aria-expanded', 'true');
+  header.setAttribute('aria-label', `Collection: ${collection.name}. Press Enter to collapse or expand.`);
 
   // Left side of header
   const headerLeft = document.createElement('div');
@@ -130,6 +134,8 @@ export function createCollectionGroup(collection) {
   // Deduplicate button
   const dedupeBtn = document.createElement('button');
   dedupeBtn.className = 'collection-action-btn dedupe';
+  dedupeBtn.setAttribute('aria-label', 'Remove duplicate tabs in this collection');
+  dedupeBtn.title = 'Remove duplicates';
   dedupeBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
@@ -146,6 +152,8 @@ export function createCollectionGroup(collection) {
   // Delete button
   const deleteBtn = document.createElement('button');
   deleteBtn.className = 'collection-action-btn delete';
+  deleteBtn.setAttribute('aria-label', `Delete collection ${collection.name}`);
+  deleteBtn.title = 'Delete collection';
   deleteBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <polyline points="3 6 5 6 21 6"></polyline>
@@ -221,11 +229,22 @@ export function createCollectionGroup(collection) {
     });
   }
 
-  // Toggle collection collapse when header is clicked
+  // Toggle collection collapse when header is clicked or activated via keyboard.
+  const toggle = () => {
+    toggleCollectionCollapse(group);
+    header.setAttribute('aria-expanded', String(!group.classList.contains('collapsed')));
+  };
   header.addEventListener('click', (e) => {
     // Don't toggle if clicking on action buttons
     if (!e.target.closest('.collection-actions')) {
-      toggleCollectionCollapse(group);
+      toggle();
+    }
+  });
+  header.addEventListener('keydown', (e) => {
+    if (e.target.closest('.collection-actions') || e.target.closest('button')) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggle();
     }
   });
 
@@ -241,6 +260,9 @@ export function createCollectionTabCard(tab, collectionId) {
   card.className = 'collection-tab-card';
   card.dataset.tabId = tab.id;
   card.dataset.collectionId = collectionId;
+  card.setAttribute('role', 'button');
+  card.setAttribute('tabindex', '0');
+  card.setAttribute('aria-label', `Open tab: ${tab.title || tab.url}`);
 
   // Create icon section
   const iconSection = document.createElement('div');
@@ -312,6 +334,7 @@ export function createCollectionTabCard(tab, collectionId) {
     </svg>
   `;
   moveBtn.title = 'Move to another collection';
+  moveBtn.setAttribute('aria-label', 'Move tab to another collection');
   moveBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     showMoveTabModal(tab, collectionId);
@@ -336,6 +359,7 @@ export function createCollectionTabCard(tab, collectionId) {
     </svg>
   `;
   openBtn.title = 'Open tab';
+  openBtn.setAttribute('aria-label', 'Open tab in browser');
   openBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     openTabFromCollection(tab);
@@ -350,6 +374,7 @@ export function createCollectionTabCard(tab, collectionId) {
     </svg>
   `;
   deleteBtn.title = 'Remove from collection';
+  deleteBtn.setAttribute('aria-label', 'Remove tab from collection');
   deleteBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     removeTabFromCollection(tab.id, collectionId);
@@ -365,9 +390,16 @@ export function createCollectionTabCard(tab, collectionId) {
   card.appendChild(infoSection);
   card.appendChild(actions);
 
-  // Open tab when card is clicked
+  // Open tab when card is clicked or activated via keyboard
   card.addEventListener('click', () => {
     openTabFromCollection(tab);
+  });
+  card.addEventListener('keydown', (e) => {
+    if (e.target.closest('button')) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openTabFromCollection(tab);
+    }
   });
 
   // Set up drag and drop for tabs
@@ -812,16 +844,30 @@ export function hideDeleteCollectionModal() {
   setCurrentCollectionForAction(null);
 }
 
-// Delete collection
+// Delete collection (with undo)
 export async function deleteCollection() {
+  if (!currentCollectionForAction) return;
+  // Snapshot the collection (including tabs/note) so the user can undo.
+  const snapshot = {
+    ...currentCollectionForAction,
+    tabs: Array.isArray(currentCollectionForAction.tabs)
+      ? currentCollectionForAction.tabs.map((t) => ({ ...t }))
+      : [],
+  };
   try {
-    await dataService.deleteCollection(currentCollectionForAction.id);
+    await dataService.deleteCollection(snapshot.id);
     await loadCollections();
     hideDeleteCollectionModal();
-    showNotification('Collection deleted successfully');
+    showUndoNotification(
+      `Collection "${snapshot.name}" deleted`,
+      async () => {
+        await dataService.restoreCollection(snapshot);
+        await loadCollections();
+      }
+    );
   } catch (error) {
     console.error('Error deleting collection:', error);
-    alert('Error deleting collection. Please try again.');
+    showNotification('Error deleting collection. Please try again.', 'error');
   }
 }
 

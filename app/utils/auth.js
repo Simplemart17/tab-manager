@@ -222,10 +222,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (togglePwdBtn && pwdEl) {
+    togglePwdBtn.setAttribute('aria-pressed', 'false');
+    togglePwdBtn.setAttribute('aria-controls', 'password');
     togglePwdBtn.addEventListener('click', () => {
       const showing = pwdEl.getAttribute('type') === 'text';
-      pwdEl.setAttribute('type', showing ? 'password' : 'text');
-      togglePwdBtn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+      const nextVisible = !showing;
+      pwdEl.setAttribute('type', nextVisible ? 'text' : 'password');
+      togglePwdBtn.setAttribute('aria-label', nextVisible ? 'Hide password' : 'Show password');
+      togglePwdBtn.setAttribute('aria-pressed', nextVisible ? 'true' : 'false');
     });
   }
 

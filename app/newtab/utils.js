@@ -84,11 +84,20 @@ export function showNotification(message, type = 'success') {
   // Create notification element
   const notification = document.createElement('div');
   notification.className = `notification ${type}`;
-  notification.textContent = message;
+  // Errors get role=alert (assertive); success/info uses polite status so it
+  // doesn't interrupt the user mid-task.
+  notification.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  notification.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
+
+  const messageSpan = document.createElement('span');
+  messageSpan.className = 'notification-message';
+  messageSpan.textContent = message;
+  notification.appendChild(messageSpan);
 
   // Add close button
   const closeBtn = document.createElement('button');
   closeBtn.className = 'notification-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
   closeBtn.innerHTML = '&times;';
   closeBtn.addEventListener('click', () => {
     notification.remove();
@@ -106,4 +115,59 @@ export function showNotification(message, type = 'success') {
       notification.remove();
     }, 300);
   }, 3000);
+}
+
+/**
+ * Show a notification with an Undo button. Calls `onUndo()` if clicked before
+ * the timeout elapses. Used for recoverable destructive actions (delete).
+ */
+export function showUndoNotification(message, onUndo, timeoutMs = 6000) {
+  const notification = document.createElement('div');
+  notification.className = 'notification success undo';
+  notification.setAttribute('role', 'status');
+  notification.setAttribute('aria-live', 'polite');
+
+  const messageSpan = document.createElement('span');
+  messageSpan.className = 'notification-message';
+  messageSpan.textContent = message;
+  notification.appendChild(messageSpan);
+
+  const undoBtn = document.createElement('button');
+  undoBtn.className = 'notification-undo';
+  undoBtn.type = 'button';
+  undoBtn.textContent = 'Undo';
+  undoBtn.setAttribute('aria-label', 'Undo last action');
+  notification.appendChild(undoBtn);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'notification-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
+  closeBtn.innerHTML = '&times;';
+  notification.appendChild(closeBtn);
+
+  document.body.appendChild(notification);
+
+  let resolved = false;
+  const dismiss = () => {
+    if (resolved) return;
+    resolved = true;
+    notification.classList.add('fade-out');
+    setTimeout(() => notification.remove(), 300);
+  };
+
+  undoBtn.addEventListener('click', async () => {
+    if (resolved) return;
+    resolved = true;
+    notification.remove();
+    try {
+      await onUndo();
+      showNotification('Action undone');
+    } catch (err) {
+      console.error('Undo failed:', err);
+      showNotification('Could not undo', 'error');
+    }
+  });
+
+  closeBtn.addEventListener('click', dismiss);
+  setTimeout(dismiss, timeoutMs);
 }

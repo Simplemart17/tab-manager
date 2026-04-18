@@ -3,6 +3,23 @@ import dbService from './db.js';
 import { getSupabase, getCurrentUser } from './supabaseClient.js';
 import { generateUuid } from '../utils/uuid.js';
 
+// Only http(s) URLs may be stored/imported so that later chrome.tabs.create
+// calls cannot be tricked into opening javascript:, data:, file:, chrome:, etc.
+function isSafeStoredUrl(url) {
+  if (typeof url !== 'string' || url.length === 0) return false;
+  try {
+    const proto = new URL(url).protocol;
+    return proto === 'http:' || proto === 'https:';
+  } catch (e) {
+    return false;
+  }
+}
+
+function sanitizeTabs(tabs) {
+  if (!Array.isArray(tabs)) return [];
+  return tabs.filter((t) => t && isSafeStoredUrl(t.url));
+}
+
 async function deleteWorkspaceFromSupabase(space) {
   try {
     const supabase = getSupabase();
@@ -79,7 +96,7 @@ async function deleteWorkspaceFromSupabase(space) {
 class DataService {
   constructor() {
     this.initialized = false;
-    this.syncInProgress = false;
+    this._syncTimer = null;
   }
 
   async init() {
@@ -91,28 +108,24 @@ class DataService {
   }
 
   /**
-   * Immediate dual-sync: Syncs data to both IndexedDB and Supabase immediately
-   * This is called after every data operation (create, update, delete, move)
-   * Non-blocking - errors are logged but don't disrupt user operations
+   * Immediate dual-sync: trailing-debounced trigger that coalesces
+   * bursts of mutations (bulk delete, smart-group, import) into a
+   * single sync fire. The background worker runs bidirectionalSync.
    */
-  async immediateDualSync() {
-    // Prevent multiple concurrent syncs
-    if (this.syncInProgress) return;
-
-    this.syncInProgress = true;
-    try {
-      // Trigger sync via background script to avoid circular dependencies
-      // The background script has access to sync-service.js
-      chrome.runtime.sendMessage({ action: 'immediateSyncTabs' }, (response) => {
-        if (response?.error) {
-          console.warn('Immediate sync failed:', response.error);
-        }
-      });
-    } catch (error) {
-      console.warn('Immediate sync error:', error.message);
-    } finally {
-      this.syncInProgress = false;
-    }
+  immediateDualSync() {
+    if (this._syncTimer) clearTimeout(this._syncTimer);
+    this._syncTimer = setTimeout(() => {
+      this._syncTimer = null;
+      try {
+        chrome.runtime.sendMessage({ action: 'immediateSyncTabs' }, (response) => {
+          if (response?.error) {
+            console.warn('Immediate sync failed:', response.error);
+          }
+        });
+      } catch (error) {
+        console.warn('Immediate sync error:', error.message);
+      }
+    }, 250);
   }
 
   async createDefaultSpaces() {
@@ -386,6 +399,24 @@ class DataService {
     return result;
   }
 
+  /**
+   * Restore a previously-captured collection snapshot. Preserves the original
+   * UUID so sync doesn't resurrect as a duplicate — the row was hard-deleted
+   * locally and remotely, so this is a fresh insert under the same id.
+   */
+  async restoreCollection(snapshot) {
+    await this.init();
+    const now = Date.now();
+    const toInsert = {
+      ...snapshot,
+      tabs: Array.isArray(snapshot.tabs) ? [...snapshot.tabs] : [],
+      updatedAt: now,
+    };
+    await dbService.addCollection(toInsert);
+    this.immediateDualSync();
+    return toInsert;
+  }
+
   async addTabToCollection(collectionId, tab) {
     await this.init();
     const collection = await dbService.getCollection(collectionId);
@@ -594,7 +625,7 @@ class DataService {
             (existingCollection.tabs || []).map(t => t.url.toLowerCase())
           );
 
-          const newTabs = (collection.tabs || []).filter(
+          const newTabs = sanitizeTabs(collection.tabs).filter(
             tab => !existingTabUrls.has(tab.url.toLowerCase())
           );
 
@@ -609,14 +640,16 @@ class DataService {
           }
         } else {
           // New collection - add it with corrected spaceId
+          const safeTabs = sanitizeTabs(collection.tabs);
           const collectionToAdd = {
             ...collection,
+            tabs: safeTabs,
             spaceId: collectionSpaceId
           };
           await dbService.addCollection(collectionToAdd);
           existingCollectionsById[collection.id] = collectionToAdd;
           collectionsAdded++;
-          tabsAdded += (collection.tabs || []).length;
+          tabsAdded += safeTabs.length;
         }
       }
 
@@ -703,9 +736,9 @@ class DataService {
           continue;
         }
 
-        // Format tabs from cards (filter out invalid ones)
+        // Format tabs from cards (filter out invalid/unsafe URLs)
         const tabs = list.cards
-          .filter(card => card.url)
+          .filter(card => card && isSafeStoredUrl(card.url))
           .map(card => ({
             id: generateUuid(),
             url: card.url,

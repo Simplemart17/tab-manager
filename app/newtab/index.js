@@ -73,6 +73,7 @@ import {
 import { searchTabsAndCollections, searchWeb, renderSearchResults } from './search.js';
 import { showSmartGroupModal, hideSmartGroupModal, renderSmartGroups, saveSmartGroups } from './smart-group.js';
 import { exportData, importData } from './import-export.js';
+import { initModalA11y } from '../components/modal-utils.js';
 
 // DOM Elements
 const collectionsList = document.getElementById('collections-list');
@@ -547,6 +548,9 @@ document.addEventListener('newtab:spaces-refresh-needed', () => {
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
   try {
+    // Install modal focus trap / Escape / focus-restore for all .modal elements.
+    initModalA11y();
+
     // Check authentication with retry logic
     const sessionResult = await checkAuthenticationWithRetry();
 

@@ -44,6 +44,9 @@ export function createTabCard(tab) {
   const card = document.createElement('div');
   card.className = 'tab-card';
   card.dataset.tabId = tab.id;
+  card.setAttribute('role', 'button');
+  card.setAttribute('tabindex', '0');
+  card.setAttribute('aria-label', `Switch to tab: ${tab.title || tab.url}`);
 
   const favicon = document.createElement('img');
   favicon.className = 'tab-card-favicon';
@@ -78,6 +81,8 @@ export function createTabCard(tab) {
 
   const saveBtn = document.createElement('button');
   saveBtn.className = 'tab-card-btn';
+  saveBtn.setAttribute('aria-label', 'Save tab to collection');
+  saveBtn.title = 'Save to collection';
   saveBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
@@ -96,6 +101,7 @@ export function createTabCard(tab) {
 
   const suspendBtn = document.createElement('button');
   suspendBtn.className = 'tab-card-btn suspend';
+  suspendBtn.setAttribute('aria-label', 'Suspend tab to free memory');
   suspendBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
@@ -126,6 +132,8 @@ export function createTabCard(tab) {
 
   const closeBtn = document.createElement('button');
   closeBtn.className = 'tab-card-btn close';
+  closeBtn.setAttribute('aria-label', 'Close tab');
+  closeBtn.title = 'Close tab';
   closeBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -147,9 +155,18 @@ export function createTabCard(tab) {
   card.appendChild(title);
   card.appendChild(actions);
 
-  card.addEventListener('click', () => {
+  const activate = () => {
     chrome.tabs.update(tab.id, { active: true });
     chrome.windows.update(tab.windowId, { focused: true });
+  };
+
+  card.addEventListener('click', activate);
+  card.addEventListener('keydown', (e) => {
+    if (e.target.closest('button')) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activate();
+    }
   });
 
   // Do not enable drag for open tabs to collections

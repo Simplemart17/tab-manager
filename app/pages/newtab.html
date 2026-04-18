@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>New Tab</title>
-  <link rel="icon" type="image/x-icon" href="../favicon.ico">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
   <link rel="stylesheet" href="../styles/newtab.css">
 </head>
 <body>
@@ -16,9 +16,10 @@
           <span class="grenze-gotisch-simple simple">Simple Tab</span>
           <span class="lavishly-yours-regular plus">Plus</span>
         </div>
-        <div class="search-container">
-          <input type="text" id="search-input" placeholder="Search tabs or collections...">
-          <button id="search-btn">
+        <div class="search-container" role="search">
+          <label for="search-input" class="visually-hidden">Search tabs or collections</label>
+          <input type="text" id="search-input" placeholder="Search tabs or collections..." aria-label="Search tabs or collections">
+          <button id="search-btn" aria-label="Search">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
@@ -27,7 +28,7 @@
         </div>
       </div>
       <div class="header-right">
-        <button id="sync-btn" class="header-btn" title="Sync tabs">
+        <button id="sync-btn" class="header-btn" title="Sync tabs" aria-label="Sync tabs">
           <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 2v6h-6"></path>
             <path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path>
@@ -35,7 +36,7 @@
             <path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path>
           </svg>
         </button>
-        <button id="settings-btn" class="header-btn" title="Manage settings">
+        <button id="settings-btn" class="header-btn" title="Manage settings" aria-label="Manage settings">
           <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -54,7 +55,7 @@
     </header>
 
     <div class="main-content">
-      <div class="sidebar">
+      <nav class="sidebar" aria-label="Workspaces">
         <button id="sidebar-toggle" class="sidebar-toggle" aria-label="Toggle sidebar" title="Collapse/Expand sidebar">
           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="sidebar-toggle-icon">
             <polyline points="15 18 9 12 15 6"></polyline>
@@ -64,7 +65,7 @@
           <div class="sidebar-header">
             <div class="sidebar-header-left">
               <h3>Spaces</h3>
-              <button id="sort-spaces-btn" class="sidebar-action-btn" title="Sort spaces">
+              <button id="sort-spaces-btn" class="sidebar-action-btn" title="Sort spaces" aria-label="Sort spaces">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <line x1="8" y1="20" x2="8" y2="6"></line>
                   <polyline points="5 9 8 6 11 9"></polyline>
@@ -84,9 +85,9 @@
           <div id="workspaces-list" class="sidebar-list">
           </div>
         </div>
-      </div>
+      </nav>
 
-      <div class="content-area">
+      <main class="content-area">
         <div class="collections-section">
           <div class="section-header">
             <h2>Collections</h2>
@@ -114,10 +115,10 @@
             </svg>
           </button>
         </div>
-      </div>
+      </main>
 
       <!-- Sliding tabs pane -->
-      <div id="tabs-pane" class="tabs-pane">
+      <aside id="tabs-pane" class="tabs-pane" aria-label="Open browser tabs">
         <div class="tabs-pane-header">
           <div class="tabs-actions">
             <button id="save-all-tabs-btn" class="action-btn">
@@ -135,7 +136,7 @@
               Smart Group
               <span class="badge-new">NEW</span>
             </button>
-            <button id="close-tabs-pane" class="close-btn">
+            <button id="close-tabs-pane" class="close-btn" aria-label="Close open tabs panel">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
                 <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -146,7 +147,7 @@
         <div id="tabs-container" class="tabs-container">
           <!-- Tabs will be added here dynamically -->
         </div>
-      </div>
+      </aside>
     </div>
 
     <!-- Save Collection Form -->
