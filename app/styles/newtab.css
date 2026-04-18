@@ -782,6 +782,27 @@ button[title]:hover::after {
   box-shadow: var(--shadow-md);
 }
 
+.collection-tab-card.dragging {
+  opacity: 0.45;
+}
+
+.collection-tab-card.drop-before::before,
+.collection-tab-card.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background-color: var(--primary-color);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px rgba(var(--primary-color-rgb), 0.25);
+  z-index: 10;
+  pointer-events: none;
+}
+
+.collection-tab-card.drop-before::before { top: -2px; }
+.collection-tab-card.drop-after::after { bottom: -2px; }
+
 .collection-tab-icon {
   display: flex;
   align-items: center;

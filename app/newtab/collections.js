@@ -478,16 +478,11 @@ export async function saveCollection() {
       alert('Error adding tabs to collection. Please try again.');
     }
   } else {
-    // Save as new collection
+    // Save as new collection (empty is allowed — tabs can be added later)
     const name = collectionNameInput.value.trim();
 
     if (!name) {
       alert('Please enter a collection name');
-      return;
-    }
-
-    if (selectedTabs.length === 0) {
-      alert('No tabs selected');
       return;
     }
 
@@ -606,7 +601,9 @@ export function toggleCollectionCollapse(collectionGroup) {
   collectionGroup.classList.toggle('collapsed');
 }
 
-// Show save collection modal
+// Show save collection modal. When `tabs` is empty, the modal switches into
+// "create empty collection" mode — the "Existing Collection" option and the
+// selected-tabs preview are hidden, since there's nothing to save into one.
 export async function showSaveModal(tabs) {
   const collectionNameInput = document.getElementById('collection-name');
   const selectedTabsList = document.getElementById('selected-tabs');
@@ -615,10 +612,13 @@ export async function showSaveModal(tabs) {
   const existingCollectionOption = document.getElementById('existing-collection-option');
   const newCollectionForm = document.getElementById('new-collection-form');
   const existingCollectionForm = document.getElementById('existing-collection-form');
+  const existingCollectionSpaceSelect = document.getElementById('existing-collection-space');
   const existingCollectionSelect = document.getElementById('existing-collection-select');
+  const saveOptions = document.querySelector('.save-options');
   const saveCollectionModal = document.getElementById('save-collection-modal');
 
   setSelectedTabs(tabs);
+  const isEmptyFlow = !Array.isArray(tabs) || tabs.length === 0;
 
   // Clear previous data
   collectionNameInput.value = '';
@@ -631,35 +631,76 @@ export async function showSaveModal(tabs) {
   newCollectionForm.style.display = 'block';
   existingCollectionForm.style.display = 'none';
 
-  // Set up event listeners for the radio buttons
-  newCollectionOption.addEventListener('change', () => {
-    if (newCollectionOption.checked) {
+  // When there are no tabs to save, only "New Collection" makes sense.
+  // Hide the option toggle + tabs preview so the modal is single-purpose.
+  if (saveOptions) saveOptions.style.display = isEmptyFlow ? 'none' : '';
+  selectedTabsList.style.display = isEmptyFlow ? 'none' : '';
+
+  // Replace nodes to wipe any listeners accumulated from previous opens.
+  const freshNew = newCollectionOption.cloneNode(true);
+  newCollectionOption.parentNode.replaceChild(freshNew, newCollectionOption);
+  const freshExisting = existingCollectionOption.cloneNode(true);
+  existingCollectionOption.parentNode.replaceChild(freshExisting, existingCollectionOption);
+  const freshSpaceSelect = existingCollectionSpaceSelect.cloneNode(true);
+  existingCollectionSpaceSelect.parentNode.replaceChild(freshSpaceSelect, existingCollectionSpaceSelect);
+
+  // Rebind after node replacement
+  freshNew.addEventListener('change', () => {
+    if (freshNew.checked) {
       newCollectionForm.style.display = 'block';
       existingCollectionForm.style.display = 'none';
     }
   });
-
-  existingCollectionOption.addEventListener('change', () => {
-    if (existingCollectionOption.checked) {
+  freshExisting.addEventListener('change', () => {
+    if (freshExisting.checked) {
       newCollectionForm.style.display = 'none';
       existingCollectionForm.style.display = 'block';
     }
   });
 
-  // Populate existing collections dropdown
-  existingCollectionSelect.innerHTML =
-    '<option value="">Select a collection...</option>';
-  try {
-    const collections = await dataService.getCollections();
-    collections.forEach((collection) => {
-      const option = document.createElement('option');
-      option.value = collection.id;
-      option.textContent = collection.name;
-      existingCollectionSelect.appendChild(option);
-    });
-  } catch (error) {
-    console.error('Error loading collections for dropdown:', error);
-  }
+  // --- Populate the "new collection" space dropdown ---
+  const spaces = await dataService.getSpaces();
+  collectionSpaceSelect.innerHTML = '';
+  spaces.forEach((space) => {
+    const opt = document.createElement('option');
+    opt.value = space.id;
+    opt.textContent = space.name;
+    collectionSpaceSelect.appendChild(opt);
+  });
+  collectionSpaceSelect.value = activeWorkspace || (spaces[0] && spaces[0].id) || '';
+
+  // --- Populate the "existing collection" space-first filter ---
+  freshSpaceSelect.innerHTML = '<option value="">Choose a space...</option>';
+  spaces.forEach((space) => {
+    const opt = document.createElement('option');
+    opt.value = space.id;
+    opt.textContent = space.name;
+    freshSpaceSelect.appendChild(opt);
+  });
+  const initialSpaceId = activeWorkspace || '';
+  freshSpaceSelect.value = spaces.some((s) => s.id === initialSpaceId) ? initialSpaceId : '';
+
+  const refreshCollectionsForSpace = async (spaceId) => {
+    existingCollectionSelect.innerHTML = '<option value="">Select a collection...</option>';
+    if (!spaceId) {
+      existingCollectionSelect.disabled = true;
+      return;
+    }
+    existingCollectionSelect.disabled = false;
+    try {
+      const collections = await dataService.getCollectionsBySpace(spaceId);
+      collections.forEach((collection) => {
+        const option = document.createElement('option');
+        option.value = collection.id;
+        option.textContent = collection.name;
+        existingCollectionSelect.appendChild(option);
+      });
+    } catch (error) {
+      console.error('Error loading collections for space:', error);
+    }
+  };
+  freshSpaceSelect.addEventListener('change', () => refreshCollectionsForSpace(freshSpaceSelect.value));
+  await refreshCollectionsForSpace(freshSpaceSelect.value);
 
   // Add selected tabs to the list
   tabs.forEach((tab) => {

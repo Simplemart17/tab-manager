@@ -463,7 +463,33 @@ class DataService {
     return result;
   }
 
-  async moveTabBetweenCollections(sourceCollectionId, targetCollectionId, tabId) {
+  /**
+   * Move a tab to a new position within the same collection.
+   * `newIndex` is clamped to the valid range.
+   * No-op if `tabId` isn't in the collection or already at `newIndex`.
+   */
+  async reorderTabInCollection(collectionId, tabId, newIndex) {
+    await this.init();
+    const collection = await dbService.getCollection(collectionId);
+    if (!collection) throw new Error(`Collection with id ${collectionId} not found`);
+
+    const tabs = Array.isArray(collection.tabs) ? [...collection.tabs] : [];
+    const currentIndex = tabs.findIndex((t) => t.id === tabId);
+    if (currentIndex === -1) return collection;
+
+    const [tab] = tabs.splice(currentIndex, 1);
+    const clamped = Math.max(0, Math.min(newIndex, tabs.length));
+    tabs.splice(clamped, 0, tab);
+
+    if (clamped === currentIndex) return collection;
+
+    const updated = { ...collection, tabs, updatedAt: Date.now() };
+    const result = await dbService.updateCollection(updated);
+    this.immediateDualSync();
+    return result;
+  }
+
+  async moveTabBetweenCollections(sourceCollectionId, targetCollectionId, tabId, targetIndex = null) {
     await this.init();
     const sourceCollection = await dbService.getCollection(sourceCollectionId);
     if (!sourceCollection) throw new Error(`Source collection with id ${sourceCollectionId} not found`);
@@ -484,10 +510,19 @@ class DataService {
       updatedAt: Date.now()
     };
 
-    // Add to target collection
+    // Insert into target collection. If `targetIndex` is null, append;
+    // otherwise insert at the clamped position.
+    const targetTabs = [...(targetCollection.tabs || [])];
+    if (targetIndex === null || targetIndex === undefined) {
+      targetTabs.push(tabToMove);
+    } else {
+      const clamped = Math.max(0, Math.min(targetIndex, targetTabs.length));
+      targetTabs.splice(clamped, 0, tabToMove);
+    }
+
     const updatedTargetCollection = {
       ...targetCollection,
-      tabs: [...(targetCollection.tabs || []), tabToMove],
+      tabs: targetTabs,
       updatedAt: Date.now()
     };
 

@@ -9,7 +9,8 @@ class DragDropService {
     this.dragFeedbackElement = null;
   }
 
-  // Set up drag and drop for a tab element
+  // Set up drag and drop for a tab element — source AND drop target (so
+  // tabs can be reordered within a collection by dropping on a sibling).
   setupTabDragDrop(tabElement, tabId, collectionId) {
     tabElement.setAttribute('draggable', 'true');
 
@@ -22,6 +23,35 @@ class DragDropService {
     tabElement.addEventListener('dragend', (e) => {
       this.handleDragEnd(e);
     });
+
+    tabElement.addEventListener('dragover', (e) => {
+      if (this.draggedItemType !== 'tab') return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      const placeBefore = this.isDropBefore(e, tabElement);
+      tabElement.classList.toggle('drop-before', placeBefore);
+      tabElement.classList.toggle('drop-after', !placeBefore);
+    });
+
+    tabElement.addEventListener('dragleave', () => {
+      tabElement.classList.remove('drop-before', 'drop-after');
+    });
+
+    tabElement.addEventListener('drop', (e) => {
+      if (this.draggedItemType !== 'tab') return;
+      e.preventDefault();
+      e.stopPropagation(); // prevent collection-level drop from firing as well
+      const placeBefore = this.isDropBefore(e, tabElement);
+      tabElement.classList.remove('drop-before', 'drop-after');
+      this.handleTabDropOnTab(e, { targetTabId: tabId, targetCollectionId: collectionId, placeBefore });
+    });
+  }
+
+  // Above midpoint → drop before; below → drop after.
+  isDropBefore(e, tabElement) {
+    const rect = tabElement.getBoundingClientRect();
+    return e.clientY < rect.top + rect.height / 2;
   }
 
   // Set up drag and drop for a collection element (header only, not the whole group)
@@ -195,6 +225,52 @@ class DragDropService {
     this.draggedItem = null;
     this.draggedItemType = null;
     this.sourceContainerId = null;
+  }
+
+  // Handle dropping a tab onto another tab card — reorders within the same
+  // collection, or moves-with-position across collections.
+  async handleTabDropOnTab(e, { targetTabId, targetCollectionId, placeBefore }) {
+    try {
+      let jsonData;
+      try { jsonData = e.dataTransfer.getData('application/json'); }
+      catch (_) { jsonData = e.dataTransfer.getData('text/plain'); }
+      if (!jsonData) return;
+
+      let data;
+      try { data = JSON.parse(jsonData); }
+      catch (_) { return; }
+
+      if (data.type !== 'tab' || !data.id || !data.sourceId) return;
+      if (data.id === targetTabId) return; // dropped on itself
+
+      // Resolve the target index from the hovered sibling's position.
+      const targetCollection = await dataService.getCollection(targetCollectionId);
+      if (!targetCollection) return;
+      const targetTabs = targetCollection.tabs || [];
+      const siblingIndex = targetTabs.findIndex((t) => t.id === targetTabId);
+      if (siblingIndex === -1) return;
+
+      let insertIndex = placeBefore ? siblingIndex : siblingIndex + 1;
+
+      if (data.sourceId === targetCollectionId) {
+        // Intra-collection: adjust for the tab's own removal so the user's
+        // visual intent matches the final position.
+        const fromIndex = targetTabs.findIndex((t) => t.id === data.id);
+        if (fromIndex !== -1 && fromIndex < insertIndex) insertIndex -= 1;
+        await dataService.reorderTabInCollection(targetCollectionId, data.id, insertIndex);
+      } else {
+        await dataService.moveTabBetweenCollections(
+          data.sourceId,
+          targetCollectionId,
+          data.id,
+          insertIndex
+        );
+      }
+
+      this.dispatchDataChangeEvent();
+    } catch (error) {
+      console.error('Error handling tab drop on tab:', error);
+    }
   }
 
   // Handle drop on a collection
