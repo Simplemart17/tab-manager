@@ -1,6 +1,7 @@
 // Open tabs pane functions for the newtab page
 
 import { showNotification, getDefaultIconPath } from './utils.js';
+import { safeFaviconSrc } from '../utils/favicon.js';
 import {
   currentTabs,
   bulkSelectedTabs,
@@ -50,24 +51,7 @@ export function createTabCard(tab) {
 
   const favicon = document.createElement('img');
   favicon.className = 'tab-card-favicon';
-
-  // Set a default icon first to ensure we always have something
-  favicon.src = getDefaultIconPath();
-
-  // Then try to load the actual favicon if available
-  if (tab.favIconUrl && navigator.onLine) {
-    const tempImg = new Image();
-    tempImg.onload = () => {
-      favicon.src = tab.favIconUrl;
-    };
-    tempImg.onerror = () => {
-      // Keep the default icon if favicon fails to load
-      favicon.src = getDefaultIconPath();
-    };
-    tempImg.src = tab.favIconUrl;
-  }
-
-  // Fallback in case the above logic fails
+  favicon.src = navigator.onLine ? safeFaviconSrc(tab.favIconUrl) : getDefaultIconPath();
   favicon.onerror = () => {
     favicon.src = getDefaultIconPath();
   };

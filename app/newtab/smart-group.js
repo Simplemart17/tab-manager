@@ -1,6 +1,7 @@
 // Smart group functions for the newtab page
 
 import { showNotification, generateUuid, getDefaultIconPath } from './utils.js';
+import { safeFaviconSrc } from '../utils/favicon.js';
 import {
   activeWorkspace,
   suggestedGroups,
@@ -117,13 +118,8 @@ export function renderSmartGroups() {
 
       const img = document.createElement('img');
       img.className = 'smart-group-tab-icon';
-      // Use fallback logic for favicon
-      if (tab.favIconUrl && navigator.onLine) {
-        img.src = tab.favIconUrl;
-        img.onerror = () => { img.src = getDefaultIconPath(); };
-      } else {
-        img.src = getDefaultIconPath();
-      }
+      img.src = navigator.onLine ? safeFaviconSrc(tab.favIconUrl) : getDefaultIconPath();
+      img.onerror = () => { img.src = getDefaultIconPath(); };
 
       const tabTitle = document.createElement('span');
       tabTitle.className = 'smart-group-tab-title';
@@ -179,7 +175,7 @@ export async function saveSmartGroups() {
         id: generateUuid(),
         url: tab.url,
         title: tab.title,
-        favicon: tab.favIconUrl || getDefaultIconPath()
+        favicon: safeFaviconSrc(tab.favIconUrl)
       }));
 
       await dataService.createCollection(group.name, spaceId, tabsToSave);

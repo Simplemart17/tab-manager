@@ -2,6 +2,7 @@
 import dataService from '../services/data.js';
 import { generateUuid } from '../utils/uuid.js';
 import { initModalA11y } from '../components/modal-utils.js';
+import { safeFaviconSrc } from './favicon.js';
 
 
 
@@ -290,7 +291,7 @@ function createTabElement(tab) {
   const favicon = document.createElement('img');
   favicon.className = 'tab-favicon';
   const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
-  favicon.src = tab.favIconUrl || defaultIcon;
+  favicon.src = safeFaviconSrc(tab.favIconUrl);
   favicon.onerror = () => {
     favicon.onerror = null; // prevent infinite loop
     favicon.src = defaultIcon;
@@ -394,7 +395,7 @@ function createCollectionElement(collection) {
 
     const favicon = document.createElement('img');
     const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
-    favicon.src = tab.favicon || defaultIcon;
+    favicon.src = safeFaviconSrc(tab.favicon);
     favicon.onerror = () => {
       favicon.onerror = null;
       favicon.src = defaultIcon;
@@ -553,7 +554,7 @@ function showSaveModal(tabs) {
     const favicon = document.createElement('img');
     favicon.className = 'tab-favicon';
     const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
-    favicon.src = tab.favIconUrl || defaultIcon;
+    favicon.src = safeFaviconSrc(tab.favIconUrl);
     favicon.onerror = () => {
       favicon.onerror = null;
       favicon.src = defaultIcon;
@@ -617,13 +618,12 @@ async function saveCollection() {
       return;
     }
 
-    const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
     const tabs = selectedTabs.map(tab => ({
       id: generateUuid(),
       chromeTabId: tab.id,
       url: tab.url,
       title: tab.title,
-      favicon: tab.favIconUrl || defaultIcon
+      favicon: safeFaviconSrc(tab.favIconUrl)
     }));
 
     // Persist via dataService (IndexedDB + immediate Supabase sync)

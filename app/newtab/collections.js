@@ -1,6 +1,7 @@
 // Collection functions for the newtab page
 
 import { showNotification, showUndoNotification, generateUuid, getDefaultIconPath } from './utils.js';
+import { safeFaviconSrc } from '../utils/favicon.js';
 import {
   activeWorkspace,
   isSearchActive,
@@ -270,24 +271,7 @@ export function createCollectionTabCard(tab, collectionId) {
 
   const favicon = document.createElement('img');
   favicon.className = 'collection-tab-favicon';
-
-  // Set a default icon first to ensure we always have something
-  favicon.src = getDefaultIconPath();
-
-  // Then try to load the actual favicon if available
-  if (tab.favicon && navigator.onLine) {
-    const tempImg = new Image();
-    tempImg.onload = () => {
-      favicon.src = tab.favicon;
-    };
-    tempImg.onerror = () => {
-      // Keep the default icon if favicon fails to load
-      favicon.src = getDefaultIconPath();
-    };
-    tempImg.src = tab.favicon;
-  }
-
-  // Fallback in case the above logic fails
+  favicon.src = navigator.onLine ? safeFaviconSrc(tab.favicon) : getDefaultIconPath();
   favicon.onerror = () => {
     favicon.src = getDefaultIconPath();
   };
@@ -443,13 +427,8 @@ export async function saveCollection() {
       // Format tabs for storage
       const newTabs = selectedTabs.map((tab) => {
         // Check if favicon is valid
-        let favicon = getDefaultIconPath(); // Default fallback
-
-        if (tab.favIconUrl) {
-          // We'll store the original favicon URL, but we've already handled
-          // displaying the default icon if it fails to load
-          favicon = tab.favIconUrl;
-        }
+        // Store a CSP-safe favicon URL so the image loads everywhere later.
+        const favicon = safeFaviconSrc(tab.favIconUrl);
 
         return {
           id: generateUuid(),
@@ -504,13 +483,8 @@ export async function saveCollection() {
       // Format tabs for storage
       const tabs = selectedTabs.map((tab) => {
         // Check if favicon is valid
-        let favicon = getDefaultIconPath(); // Default fallback
-
-        if (tab.favIconUrl) {
-          // We'll store the original favicon URL, but we've already handled
-          // displaying the default icon if it fails to load
-          favicon = tab.favIconUrl;
-        }
+        // Store a CSP-safe favicon URL so the image loads everywhere later.
+        const favicon = safeFaviconSrc(tab.favIconUrl);
 
         return {
           id: generateUuid(),
@@ -709,24 +683,7 @@ export async function showSaveModal(tabs) {
 
     const favicon = document.createElement('img');
     favicon.className = 'tab-favicon';
-
-    // Set a default icon first to ensure we always have something
-    favicon.src = getDefaultIconPath();
-
-    // Then try to load the actual favicon if available
-    if (tab.favIconUrl && navigator.onLine) {
-      const tempImg = new Image();
-      tempImg.onload = () => {
-        favicon.src = tab.favIconUrl;
-      };
-      tempImg.onerror = () => {
-        // Keep the default icon if favicon fails to load
-        favicon.src = getDefaultIconPath();
-      };
-      tempImg.src = tab.favIconUrl;
-    }
-
-    // Fallback in case the above logic fails
+    favicon.src = navigator.onLine ? safeFaviconSrc(tab.favIconUrl) : getDefaultIconPath();
     favicon.onerror = () => {
       favicon.src = getDefaultIconPath();
     };
