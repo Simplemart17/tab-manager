@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Simple Tabs</title>
-  <link rel="icon" type="image/x-icon" href="../favicon.ico">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
   <link rel="stylesheet" href="../styles/popup.css">
 </head>
 <body>
@@ -50,12 +50,14 @@
     </div>
 
     <!-- Save Collection Form -->
-    <div id="save-collection-modal" class="modal">
+    <div id="save-collection-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="save-collection-title">
       <div class="modal-content">
-        <h3>Save Collection</h3>
-        <input type="text" id="collection-name" placeholder="Collection Name">
+        <h3 id="save-collection-title">Save Collection</h3>
+        <label for="collection-name" class="visually-hidden">Collection name</label>
+        <input type="text" id="collection-name" placeholder="Collection Name" aria-label="Collection name">
         <div class="setting-item">
-          <select id="collection-space"></select>
+          <label for="collection-space" class="visually-hidden">Space</label>
+          <select id="collection-space" aria-label="Space"></select>
         </div>
         <div class="selected-tabs-list" id="selected-tabs"></div>
         <div class="modal-actions">
@@ -87,11 +89,24 @@
       </div>
     </div>
 
-    <!-- Team Sharing Modal -->
-    <div id="share-modal" class="modal">
+    <!-- Delete Confirmation Modal -->
+    <div id="confirm-modal" class="modal">
       <div class="modal-content">
-        <h3>Share Collection</h3>
-        <input type="text" id="share-email" placeholder="Add email address">
+        <h3 id="confirm-modal-title">Delete Collection</h3>
+        <p id="confirm-modal-message" class="confirm-modal-msg"></p>
+        <div class="modal-actions">
+          <button id="confirm-modal-cancel" class="button secondary">Cancel</button>
+          <button id="confirm-modal-ok" class="button danger">Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Team Sharing Modal -->
+    <div id="share-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+      <div class="modal-content">
+        <h3 id="share-modal-title">Share Collection</h3>
+        <label for="share-email" class="visually-hidden">Email address</label>
+        <input type="text" id="share-email" placeholder="Add email address" aria-label="Email address">
         <button id="add-email" class="small-button">Add</button>
         <div id="share-emails-list" class="share-emails-list"></div>
         <div class="modal-actions">

@@ -31,6 +31,11 @@ export async function signIn({ email, password }) {
   const supabase = getSupabase();
   if (!supabase) return { error: { message: 'Supabase not configured' } };
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) {
+    // Avoid account-enumeration: do not distinguish "no such user" from "wrong password"
+    // or "email not confirmed" in the message returned to the UI.
+    return { data, error: { ...error, message: 'Invalid email or password.' } };
+  }
   return { data, error };
 }
 

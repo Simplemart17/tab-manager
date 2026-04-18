@@ -72,6 +72,8 @@ function setupModeToggle() {
     const nextMode = currentMode === 'signup' ? 'signin' : 'signup';
     applyMode(nextMode);
     clearAuthHashFromUrl();
+    const errEl = document.getElementById('auth-error');
+    if (errEl) errEl.textContent = '';
   });
 }
 
@@ -210,17 +212,30 @@ window.addEventListener('DOMContentLoaded', async () => {
   const pwdEl = document.getElementById('password');
   const togglePwdBtn = document.getElementById('toggle-password');
   const submitBtn = document.getElementById('submit-btn');
+  const errorEl = document.getElementById('auth-error');
+
+  function showInlineError(msg) {
+    if (errorEl) errorEl.textContent = msg;
+  }
+  function clearInlineError() {
+    if (errorEl) errorEl.textContent = '';
+  }
 
   if (togglePwdBtn && pwdEl) {
+    togglePwdBtn.setAttribute('aria-pressed', 'false');
+    togglePwdBtn.setAttribute('aria-controls', 'password');
     togglePwdBtn.addEventListener('click', () => {
       const showing = pwdEl.getAttribute('type') === 'text';
-      pwdEl.setAttribute('type', showing ? 'password' : 'text');
-      togglePwdBtn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+      const nextVisible = !showing;
+      pwdEl.setAttribute('type', nextVisible ? 'text' : 'password');
+      togglePwdBtn.setAttribute('aria-label', nextVisible ? 'Hide password' : 'Show password');
+      togglePwdBtn.setAttribute('aria-pressed', nextVisible ? 'true' : 'false');
     });
   }
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    clearInlineError();
     const email = emailEl.value.trim();
     const password = pwdEl.value;
     if (!email || !password) return;
@@ -232,7 +247,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     const originalText = submitBtn.textContent;
     submitBtn.classList.add('loading');
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Please wait…';
+    submitBtn.textContent = mode === 'signup' ? 'Creating account…' : 'Signing in…';
 
     chrome.runtime.sendMessage({ action, email, password }, (resp) => {
       submitBtn.classList.remove('loading');
@@ -241,13 +256,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 
       if (chrome.runtime.lastError) {
         console.error('Auth message failed:', chrome.runtime.lastError);
-        showNotification('Something went wrong. Please try again.', 'error');
+        showInlineError('Something went wrong. Please try again.');
         return;
       }
 
       if (resp?.error) {
-        const prefix = mode === 'signup' ? 'Sign up' : 'Sign in';
-        showNotification(prefix + ' failed: ' + resp.error, 'error');
+        showInlineError(resp.error);
         return;
       }
 

@@ -270,6 +270,17 @@ input {
 
 /* Loading state */
 .primary.loading{ opacity:0.7; pointer-events:none; }
+.primary:disabled { opacity:0.6; cursor:not-allowed; }
+
+/* Inline error message */
+.auth-error-msg {
+  min-height: 1.2em;
+  margin-top: 8px;
+  color: #ef4444;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.auth-error-msg:empty { display: none; }
 
 
 /* Notification toast for auth page */
@@ -330,5 +341,23 @@ input {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--primary-color, #914ce6);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

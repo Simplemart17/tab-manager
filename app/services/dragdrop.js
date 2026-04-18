@@ -7,14 +7,21 @@ class DragDropService {
     this.draggedItemType = null;
     this.sourceContainerId = null;
     this.dragFeedbackElement = null;
+
+    // Live-reorder state: track whether the DOM has been mutated during the
+    // current drag and whether a commit has happened, so we can restore the
+    // view on cancel (drag released outside a valid target).
+    this.domMutatedDuringDrag = false;
+    this.dropCommitted = false;
   }
 
-  // Set up drag and drop for a tab element
+  // Set up drag and drop for a tab element — source AND drop target. Tabs
+  // can be dragged to reorder (within collection) or move (across
+  // collections); siblings slide out of the way live during the drag.
   setupTabDragDrop(tabElement, tabId, collectionId) {
     tabElement.setAttribute('draggable', 'true');
 
     tabElement.addEventListener('dragstart', (e) => {
-      // Stop propagation to prevent parent elements from being dragged
       e.stopPropagation();
       this.handleTabDragStart(e, tabId, collectionId);
     });
@@ -22,6 +29,124 @@ class DragDropService {
     tabElement.addEventListener('dragend', (e) => {
       this.handleDragEnd(e);
     });
+
+    tabElement.addEventListener('dragover', (e) => {
+      if (this.draggedItemType !== 'tab') return;
+      if (this.draggedItem === tabId) return; // don't react to self
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      this.liveReorderOverTab(e, tabElement);
+    });
+
+    tabElement.addEventListener('drop', async (e) => {
+      if (this.draggedItemType !== 'tab') return;
+      e.preventDefault();
+      e.stopPropagation(); // prevent collection-level drop from firing
+      await this.commitTabDropFromDom();
+    });
+  }
+
+  // Above midpoint → drop before; below → drop after.
+  isDropBefore(e, tabElement) {
+    const rect = tabElement.getBoundingClientRect();
+    return e.clientY < rect.top + rect.height / 2;
+  }
+
+  /**
+   * Live reorder during drag: re-parent the dragged node into the target
+   * position immediately, then FLIP-animate every element whose bounding
+   * box moved so the change reads as smooth sliding rather than a teleport.
+   */
+  liveReorderOverTab(e, tabElement) {
+    const draggedNode = document.querySelector('.collection-tab-card.dragging');
+    if (!draggedNode || draggedNode === tabElement) return;
+
+    const targetContainer = tabElement.parentElement;
+    const placeBefore = this.isDropBefore(e, tabElement);
+    const referenceNode = placeBefore ? tabElement : tabElement.nextElementSibling;
+    if (draggedNode === referenceNode) return; // already where it would land
+
+    // Collect every card whose layout could shift: target container's cards,
+    // the source container's cards (if different), and the dragged node itself.
+    const sourceContainer = draggedNode.parentElement;
+    const affected = new Set();
+    targetContainer.querySelectorAll('.collection-tab-card').forEach((el) => affected.add(el));
+    if (sourceContainer && sourceContainer !== targetContainer) {
+      sourceContainer.querySelectorAll('.collection-tab-card').forEach((el) => affected.add(el));
+    }
+    affected.add(draggedNode);
+
+    // FIRST: record each element's screen position pre-move.
+    const firstRects = new Map();
+    affected.forEach((el) => firstRects.set(el, el.getBoundingClientRect()));
+
+    // MUTATE: insert at the target slot.
+    targetContainer.insertBefore(draggedNode, referenceNode);
+    this.domMutatedDuringDrag = true;
+
+    // LAST + INVERT + PLAY: compute deltas and animate back to 0.
+    affected.forEach((el) => {
+      const first = firstRects.get(el);
+      const last = el.getBoundingClientRect();
+      const dx = first.left - last.left;
+      const dy = first.top - last.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+
+      el.style.transition = 'none';
+      el.style.transform = `translate(${dx}px, ${dy}px)`;
+
+      // Next frame: clear the offset with a transition to animate back.
+      requestAnimationFrame(() => {
+        el.style.transition = 'transform 220ms cubic-bezier(0.2, 0, 0, 1)';
+        el.style.transform = '';
+        el.addEventListener(
+          'transitionend',
+          () => { el.style.transition = ''; },
+          { once: true }
+        );
+      });
+    });
+  }
+
+  /**
+   * Commit the drop based on the dragged card's final DOM position. The data
+   * layer is brought in sync with the DOM; no re-render is triggered, so the
+   * animation already running on siblings plays out uninterrupted.
+   */
+  async commitTabDropFromDom() {
+    const draggedNode = document.querySelector('.collection-tab-card.dragging');
+    if (!draggedNode) return;
+
+    const tabId = draggedNode.dataset.tabId;
+    const targetContainer = draggedNode.parentElement;
+    const targetGroup = targetContainer && targetContainer.closest('.collection-group');
+    if (!targetGroup) return;
+
+    const targetCollectionId = targetGroup.dataset.collectionId;
+    const sourceCollectionId = this.sourceContainerId;
+    const siblings = Array.from(targetContainer.querySelectorAll('.collection-tab-card'));
+    const newIndex = siblings.indexOf(draggedNode);
+
+    try {
+      if (sourceCollectionId === targetCollectionId) {
+        await dataService.reorderTabInCollection(targetCollectionId, tabId, newIndex);
+      } else {
+        await dataService.moveTabBetweenCollections(
+          sourceCollectionId,
+          targetCollectionId,
+          tabId,
+          newIndex
+        );
+        // Update the card's collection reference so subsequent drops work.
+        draggedNode.dataset.collectionId = targetCollectionId;
+      }
+      this.dropCommitted = true;
+    } catch (err) {
+      console.error('Error committing tab drop:', err);
+      // Fall back to a reload to reconcile DOM with actual data.
+      this.dispatchDataChangeEvent();
+    }
   }
 
   // Set up drag and drop for a collection element (header only, not the whole group)
@@ -85,6 +210,8 @@ class DragDropService {
     this.draggedItem = tabId;
     this.draggedItemType = 'tab';
     this.sourceContainerId = collectionId;
+    this.domMutatedDuringDrag = false;
+    this.dropCommitted = false;
 
     // Set the data for the drag operation
     try {
@@ -191,10 +318,18 @@ class DragDropService {
       el.classList.remove('can-drop-collection');
     });
 
+    // If we mutated the DOM live but the drop didn't commit (dragged outside
+    // a valid target or cancelled), re-sync from data to undo the visual move.
+    if (this.domMutatedDuringDrag && !this.dropCommitted) {
+      this.dispatchDataChangeEvent();
+    }
+
     // Reset drag state
     this.draggedItem = null;
     this.draggedItemType = null;
     this.sourceContainerId = null;
+    this.domMutatedDuringDrag = false;
+    this.dropCommitted = false;
   }
 
   // Handle drop on a collection
@@ -232,29 +367,32 @@ class DragDropService {
         return;
       }
 
-      // Only handle moving tabs between existing collections
-      if (data.type !== 'tab' || !data.sourceId || data.sourceId === targetCollectionId) {
+      if (data.type !== 'tab') return;
+
+      // If the user hovered over individual tab cards during the drag, live
+      // reorder has already placed the dragged node where they dropped. Just
+      // commit based on DOM position and skip the full re-render.
+      const draggedNode = document.querySelector('.collection-tab-card.dragging');
+      if (this.domMutatedDuringDrag && draggedNode) {
+        this.showDropFeedback(dropEl, 'success');
+        await this.commitTabDropFromDom();
         return;
       }
 
-      // Get source and target collection names for the notification
+      // No live reorder happened — dropped on empty collection area. Fall back
+      // to the original "append to target" behavior for cross-collection moves.
+      if (!data.sourceId || data.sourceId === targetCollectionId) return;
+
       const sourceCollection = await dataService.getCollection(data.sourceId);
       const targetCollection = await dataService.getCollection(targetCollectionId);
+      if (!sourceCollection || !targetCollection) return;
 
-      if (!sourceCollection || !targetCollection) {
-        return;
-      }
-
-      // Add visual feedback for the drop
       this.showDropFeedback(dropEl, 'success');
 
-      // Move tab from one collection to another
       await dataService.moveTabBetweenCollections(data.sourceId, targetCollectionId, data.id);
-
-      // Trigger an event to notify that data has changed
+      this.dropCommitted = true;
       this.dispatchDataChangeEvent();
 
-      // Dispatch a custom event for the notification
       const notificationEvent = new CustomEvent('sim-tab-moved', {
         detail: {
           sourceCollection: sourceCollection?.name || 'Unknown collection',

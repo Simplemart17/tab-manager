@@ -94,6 +94,17 @@ const getFaviconUrl = (url) => {
   }
 };
 
+// Only http(s) URLs are safe to open — blocks javascript:, data:, file:, chrome:, etc.
+// from poisoned imports or legacy stored rows.
+const isSafeNavigationUrl = (url) => {
+  try {
+    const proto = new URL(url).protocol;
+    return proto === 'http:' || proto === 'https:';
+  } catch (e) {
+    return false;
+  }
+};
+
 // Listen for tab updates
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && userPreferences.autoSaveEnabled) {
@@ -122,6 +133,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 // Listen for messages from other parts of the extension
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (sender?.id && sender.id !== chrome.runtime.id) return;
   if (!isExtensionContextValid()) {
     sendResponse({ error: 'Extension context invalidated' });
     return;
@@ -260,6 +272,10 @@ async function openTabsInCollection(collectionId) {
     if (!collection || !collection.tabs || collection.tabs.length === 0) return;
 
     collection.tabs.forEach(tab => {
+      if (!isSafeNavigationUrl(tab.url)) {
+        console.warn('Skipping unsafe URL from collection:', tab.url);
+        return;
+      }
       chrome.tabs.create({
         url: tab.url,
         active: false
@@ -346,7 +362,8 @@ async function updateUserPreferences(preferences) {
 }
 
 // Auth message handlers and realtime wiring
-chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (sender?.id && sender.id !== chrome.runtime.id) return;
   const respondErr = (e) => sendResponse({ error: e?.message || String(e) });
   (async () => {
     try {
@@ -395,6 +412,9 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         if (realtimeDispose) { try { realtimeDispose(); } catch (_) {} }
         realtimeDispose = null;
         stopRealtime();
+        // Clear user-scoped caches so the next user on this device doesn't inherit them.
+        // IndexedDB is left alone — pullAll() on next login rehydrates for the new user.
+        try { await chrome.storage.local.remove(['cachedUser', 'tabHistory']); } catch (_) {}
         sendResponse({ success: true });
       } else if (request.action === 'authGetSession') {
         const sessionResult = await validateSession();

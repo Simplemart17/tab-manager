@@ -1,19 +1,8 @@
 // Popup script for Simple Tab Manager
 import dataService from '../services/data.js';
-
-function generateUuid() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  const hex = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
-  return (
-    hex() + hex() + '-' +
-    hex() + '-' +
-    hex() + '-' +
-    hex() + '-' +
-    hex() + hex() + hex()
-  );
-}
+import { generateUuid } from '../utils/uuid.js';
+import { initModalA11y } from '../components/modal-utils.js';
+import { safeFaviconSrc } from './favicon.js';
 
 
 
@@ -21,7 +10,6 @@ function generateUuid() {
 const openTabsList = document.getElementById('open-tabs');
 const collectionsList = document.getElementById('collections-list');
 const workspacesList = document.getElementById('workspaces-list');
-const saveAllTabsBtn = document.getElementById('save-all-tabs-btn');
 const newCollectionBtn = document.getElementById('new-collection-btn');
 const newWorkspaceBtn = document.getElementById('new-workspace-btn');
 const syncBtn = document.getElementById('sync-btn');
@@ -92,6 +80,8 @@ function showNotification(message, type = 'success') {
 
     const container = document.createElement('div');
     container.className = 'notification ' + type;
+    container.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    container.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
     container.textContent = message;
 
     const closeBtn = document.createElement('button');
@@ -118,9 +108,41 @@ function showNotification(message, type = 'success') {
   }
 }
 
+/**
+ * Show a confirmation modal and return a Promise<boolean>.
+ * Resolves true if the user confirms, false if they cancel.
+ */
+function showConfirmModal(title, message) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('confirm-modal');
+    const titleEl = document.getElementById('confirm-modal-title');
+    const msgEl = document.getElementById('confirm-modal-message');
+    const okBtn = document.getElementById('confirm-modal-ok');
+    const cancelBtn = document.getElementById('confirm-modal-cancel');
+    if (!modal) { resolve(window.confirm(message)); return; }
+
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    modal.classList.add('show');
+
+    const cleanup = (result) => {
+      modal.classList.remove('show');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      resolve(result);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+  });
+}
 
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
+  // Install modal focus trap / Escape / focus-restore for all .modal elements.
+  initModalA11y();
+
   // Check auth: if not signed in, open auth page in a new tab and close popup
   chrome.runtime.sendMessage({ action: 'authGetSession' }, async (resp) => {
     const signedIn = !!resp?.data?.session?.user;
@@ -179,6 +201,7 @@ async function loadCollections() {
     filterCollectionsByWorkspace(activeWorkspace);
   } catch (error) {
     console.error('Failed to load collections', error);
+    showNotification('Failed to load collections. Please try again.', 'error');
   }
 }
 // Load workspaces (dynamic)
@@ -193,6 +216,7 @@ async function loadWorkspaces() {
     populateWorkspaceSelect();
   } catch (e) {
     console.error('Failed to load workspaces', e);
+    showNotification('Failed to load workspaces. Please try again.', 'error');
   }
 }
 
@@ -267,7 +291,7 @@ function createTabElement(tab) {
   const favicon = document.createElement('img');
   favicon.className = 'tab-favicon';
   const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
-  favicon.src = tab.favIconUrl || defaultIcon;
+  favicon.src = safeFaviconSrc(tab.favIconUrl);
   favicon.onerror = () => {
     favicon.onerror = null; // prevent infinite loop
     favicon.src = defaultIcon;
@@ -371,7 +395,7 @@ function createCollectionElement(collection) {
 
     const favicon = document.createElement('img');
     const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
-    favicon.src = tab.favicon || defaultIcon;
+    favicon.src = safeFaviconSrc(tab.favicon);
     favicon.onerror = () => {
       favicon.onerror = null;
       favicon.src = defaultIcon;
@@ -530,7 +554,7 @@ function showSaveModal(tabs) {
     const favicon = document.createElement('img');
     favicon.className = 'tab-favicon';
     const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
-    favicon.src = tab.favIconUrl || defaultIcon;
+    favicon.src = safeFaviconSrc(tab.favIconUrl);
     favicon.onerror = () => {
       favicon.onerror = null;
       favicon.src = defaultIcon;
@@ -594,13 +618,12 @@ async function saveCollection() {
       return;
     }
 
-    const defaultIcon = chrome.runtime.getURL('app/assets/icons/icon16.png');
     const tabs = selectedTabs.map(tab => ({
       id: generateUuid(),
       chromeTabId: tab.id,
       url: tab.url,
       title: tab.title,
-      favicon: tab.favIconUrl || defaultIcon
+      favicon: safeFaviconSrc(tab.favIconUrl)
     }));
 
     // Persist via dataService (IndexedDB + immediate Supabase sync)
@@ -631,12 +654,17 @@ async function openCollection(collectionId) {
     });
   } catch (error) {
     console.error('Failed to open collection', error);
+    showNotification('Failed to open collection. Please try again.', 'error');
   }
 }
 
 // Delete collection
 async function deleteCollection(collectionId) {
-  if (!confirm('Are you sure you want to delete this collection?')) return;
+  const confirmed = await showConfirmModal(
+    'Delete Collection',
+    'This will permanently delete the collection and all its tabs. This cannot be undone.'
+  );
+  if (!confirmed) return;
 
   try {
     await dataService.deleteCollection(collectionId);
@@ -644,6 +672,7 @@ async function deleteCollection(collectionId) {
     // Refresh local collections list and UI
     collections = await dataService.getCollections();
     filterCollectionsByWorkspace(activeWorkspace);
+    showNotification('Collection deleted.', 'success');
   } catch (error) {
     console.error('Failed to delete collection', error);
     showNotification('Failed to delete collection. Please try again.', 'error');
@@ -706,7 +735,7 @@ function syncTabs() {
   syncBtn.classList.add('syncing');
   syncBtn.disabled = true;
 
-  chrome.runtime.sendMessage({ action: 'syncTabs' }, () => {
+  chrome.runtime.sendMessage({ action: 'syncTabs' }, (resp) => {
     // Remove syncing state after a minimum duration to ensure user sees the animation
     setTimeout(() => {
       if (syncBtn) {
@@ -714,6 +743,12 @@ function syncTabs() {
         syncBtn.disabled = false;
       }
     }, 1000);
+    if (chrome.runtime.lastError) {
+      console.error('Sync failed:', chrome.runtime.lastError);
+      showNotification('Sync failed. Please try again.', 'error');
+    } else if (resp?.error) {
+      showNotification(resp.error, 'error');
+    }
   });
 }
 
