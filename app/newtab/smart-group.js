@@ -9,6 +9,7 @@ import {
 } from './state.js';
 import smartGroupingService from '../services/smart-grouping.js';
 import dataService from '../services/data.js';
+import { confirmDialog } from '../components/dialogs.js';
 
 // Show smart group modal
 export function showSmartGroupModal() {
@@ -144,7 +145,7 @@ export async function saveSmartGroups() {
   const selectedIndices = Array.from(checkboxes).map(cb => parseInt(cb.dataset.groupIndex));
 
   if (selectedIndices.length === 0) {
-    alert('Please select at least one group to save');
+    showNotification('Select at least one group to save.', 'warning');
     return;
   }
 
@@ -185,18 +186,30 @@ export async function saveSmartGroups() {
       group.tabs.forEach(tab => tabsToClose.push(tab.id));
     }
 
-    // Ask if user wants to close the grouped tabs
-    if (confirm(`Saved ${savedCount} groups. Do you want to close these ${tabsToClose.length} tabs now?`)) {
-      chrome.tabs.remove(tabsToClose);
-    }
-
     // Dispatch event to reload collections
     document.dispatchEvent(new CustomEvent('newtab:workspace-changed'));
     hideSmartGroupModal();
-    showNotification(`Created ${savedCount} smart collections successfully`);
+    showNotification(`Created ${savedCount} smart collection${savedCount !== 1 ? 's' : ''}`);
+
+    // The tabs are saved now; offer to close them.
+    const tabCount = tabsToClose.length;
+    const closeThem = await confirmDialog({
+      title: 'Close the saved tabs?',
+      message: `${tabCount} open tab${tabCount !== 1 ? 's are' : ' is'} now saved in ${savedCount} collection${savedCount !== 1 ? 's' : ''}. You can reopen ${tabCount !== 1 ? 'them' : 'it'} from there at any time.`,
+      confirmLabel: `Close ${tabCount} tab${tabCount !== 1 ? 's' : ''}`,
+      cancelLabel: 'Keep them open',
+    });
+    if (closeThem) {
+      try {
+        await chrome.tabs.remove(tabsToClose);
+      } catch (closeError) {
+        // Some may have been closed by hand in the meantime.
+        console.warn('Could not close every tab:', closeError);
+      }
+    }
 
   } catch (error) {
     console.error('Error saving smart groups:', error);
-    alert('Error saving smart groups. Please try again.');
+    showNotification('Could not save the groups. Please try again.', 'error');
   }
 }

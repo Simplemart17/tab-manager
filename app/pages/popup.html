@@ -101,6 +101,23 @@
       </div>
     </div>
 
+    <!-- New Workspace Modal -->
+    <div id="workspace-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="workspace-modal-title">
+      <form id="workspace-form" class="modal-content" novalidate>
+        <h3 id="workspace-modal-title">New workspace</h3>
+        <label for="workspace-name" class="visually-hidden">Workspace name</label>
+        <input type="text" id="workspace-name" placeholder="Workspace name" maxlength="60" autocomplete="off">
+        <fieldset class="swatch-picker">
+          <legend>Colour</legend>
+          <div id="workspace-swatches" class="swatches"></div>
+        </fieldset>
+        <div class="modal-actions">
+          <button id="cancel-workspace" class="button secondary" type="button">Cancel</button>
+          <button id="confirm-workspace" class="button primary" type="submit">Create</button>
+        </div>
+      </form>
+    </div>
+
     <!-- Team Sharing Modal -->
     <div id="share-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
       <div class="modal-content">

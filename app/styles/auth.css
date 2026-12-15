@@ -83,20 +83,19 @@ body {
   gap: 28px;
 }
 .app-logo {
-  position: relative;
-  display: inline-block;
-  line-height: 1;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .app-logo .simple {
   color: var(--primary-color);
   font-size: 24px;
 }
 .app-logo .plus {
-  position: absolute;
-  right: 0px;
-  bottom: -16px;
-  font-size: 24px;
-  opacity: 0.9;
+  font-size: 26px;
+  line-height: 1;
   color: var(--text-secondary);
 }
 .auth-visual {
@@ -204,7 +203,19 @@ body {
   color: var(--text);
   padding: 12px 14px;
   border-radius: 10px;
-  cursor: not-allowed;
+  font-weight: 600;
+  cursor: pointer;
+}
+.oauth-btn:hover:not(:disabled) {
+  border-color: var(--primary-color);
+}
+.oauth-btn:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+.oauth-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 .divider {
   display: flex;

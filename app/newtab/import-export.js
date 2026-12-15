@@ -21,7 +21,7 @@ export async function exportData() {
     linkElement.click();
   } catch (error) {
     console.error('Error exporting data:', error);
-    alert('Error exporting data. Please try again.');
+    showNotification('Could not export your data. Please try again.', 'error');
   }
 }
 
@@ -49,8 +49,7 @@ export async function importData(jsonData) {
     }
   } catch (error) {
     console.error('Error importing data:', error);
-    alert(
-      `Error importing data: ${error.message}. Please check the file format and try again.`
-    );
+    const reason = error instanceof SyntaxError ? 'the file is not valid JSON' : error.message;
+    showNotification(`Import failed: ${reason}. Nothing was changed.`, 'error');
   }
 }

@@ -2,7 +2,6 @@
 
 import { showNotification, SPACE_ICONS } from './utils.js';
 import {
-  userPreferences,
   selectedColorTheme,
   setUserPreferences,
   setSelectedColorTheme,
@@ -122,7 +121,7 @@ export async function saveSettings() {
     showNotification('Settings saved successfully');
   } catch (error) {
     console.error('Error saving settings:', error);
-    alert('Error saving settings. Please try again.');
+    showNotification('Could not save your settings. Please try again.', 'error');
   }
 }
 

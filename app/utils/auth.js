@@ -181,6 +181,77 @@ function redirectToApp() {
   window.location.href = chrome.runtime.getURL('app/pages/newtab.html');
 }
 
+// --- Sign in with Google ------------------------------------------------------
+//
+// Off unless the extension is set up for it: manifest.json needs the
+// "identity" permission and an "oauth2" block with a Google client id (the
+// README lists the steps). Until then the button is not shown.
+
+function googleClientId() {
+  try {
+    const { oauth2 } = chrome.runtime.getManifest();
+    return chrome.identity && oauth2 && oauth2.client_id ? oauth2.client_id : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Opens Google's sign-in window and resolves with the ID token it returns.
+async function requestGoogleIdToken(clientId) {
+  const manifest = chrome.runtime.getManifest();
+  // Google gets the hash; Supabase gets the original and checks they match.
+  const nonce = crypto.randomUUID();
+
+  const url = new URL('https://accounts.google.com/o/oauth2/auth');
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('response_type', 'id_token');
+  url.searchParams.set('access_type', 'offline');
+  url.searchParams.set('redirect_uri', `https://${chrome.runtime.id}.chromiumapp.org`);
+  url.searchParams.set('scope', (manifest.oauth2.scopes || ['openid', 'email', 'profile']).join(' '));
+  url.searchParams.set('nonce', await sha256Hex(nonce));
+
+  const redirectedTo = await chrome.identity.launchWebAuthFlow({ url: url.href, interactive: true });
+  if (!redirectedTo) throw new Error('Google sign-in did not finish.');
+  const params = new URLSearchParams(new URL(redirectedTo).hash.replace(/^#/, ''));
+  const token = params.get('id_token');
+  if (!token) throw new Error(params.get('error_description') || params.get('error') || 'Google did not return a sign-in token.');
+  return { token, nonce };
+}
+
+function setupGoogleSignIn(showInlineError, clearInlineError) {
+  const section = document.getElementById('google-signin');
+  const button = document.getElementById('google-btn');
+  const clientId = googleClientId();
+  if (!section || !button || !clientId) return;
+  section.hidden = false;
+
+  button.addEventListener('click', async () => {
+    clearInlineError();
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Waiting for Google…';
+    try {
+      const { token, nonce } = await requestGoogleIdToken(clientId);
+      button.textContent = 'Signing in…';
+      const resp = await chrome.runtime.sendMessage({ action: 'authGoogle', token, nonce });
+      if (resp?.error) throw new Error(resp.error);
+      redirectToApp();
+    } catch (error) {
+      console.error('Google sign-in failed:', error);
+      // Closing Google's window is not an error worth a message.
+      const cancelled = /user did not approve|cancel|closed/i.test(error?.message || '');
+      if (!cancelled) showInlineError('Could not sign in with Google. Please try again or use your email.');
+      button.disabled = false;
+      button.textContent = label;
+    }
+  });
+}
+
 // Initialize
 window.addEventListener('DOMContentLoaded', async () => {
   // Apply system theme based on device setting
@@ -220,6 +291,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   function clearInlineError() {
     if (errorEl) errorEl.textContent = '';
   }
+
+  setupGoogleSignIn(showInlineError, clearInlineError);
 
   if (togglePwdBtn && pwdEl) {
     togglePwdBtn.setAttribute('aria-pressed', 'false');

@@ -168,9 +168,11 @@ class DragDropService {
       this.handleDragEnd(e);
     });
 
-    // Make the entire collection element a drop target for tabs
+    // Make the entire collection element a drop target for tabs, and the
+    // thing other collections are reordered around
     collectionElement.addEventListener('dragover', (e) => {
       this.handleDragOver(e);
+      this.liveReorderOverCollection(e, collectionElement);
     });
 
     collectionElement.addEventListener('dragenter', (e) => {
@@ -184,6 +186,42 @@ class DragDropService {
     collectionElement.addEventListener('drop', (e) => {
       this.handleCollectionDrop(e, collectionId);
     });
+  }
+
+  // While a collection is dragged over another one, move it above or below
+  // that one right away, so the list shows where it will land.
+  liveReorderOverCollection(e, collectionElement) {
+    if (this.draggedItemType !== 'collection') return;
+    const list = collectionElement.parentNode;
+    if (!list) return;
+    const dragged = Array.from(list.children).find(
+      (el) => el.dataset && el.dataset.collectionId === this.draggedItem
+    );
+    if (!dragged || dragged === collectionElement) return;
+
+    const rect = collectionElement.getBoundingClientRect();
+    const before = e.clientY < rect.top + rect.height / 2;
+    const reference = before ? collectionElement : collectionElement.nextSibling;
+    if (reference === dragged || dragged.nextSibling === reference) return; // already there
+
+    dragged.classList.add('reordering');
+    list.insertBefore(dragged, reference);
+    this.domMutatedDuringDrag = true;
+  }
+
+  // Store the order the collections are in on the page after a drag.
+  async commitCollectionOrder(listElement) {
+    if (this.draggedItemType !== 'collection' || !this.domMutatedDuringDrag) return;
+    this.dropCommitted = true;
+    const orderedIds = Array.from(listElement.children)
+      .map((el) => el.dataset && el.dataset.collectionId)
+      .filter(Boolean);
+    try {
+      await dataService.setCollectionOrder(orderedIds);
+    } catch (error) {
+      console.error('Error saving collection order:', error);
+      this.dispatchDataChangeEvent();
+    }
   }
 
   // Set up a space as a drop target for collections
@@ -246,6 +284,8 @@ class DragDropService {
   handleCollectionDragStart(e, collectionId) {
     this.draggedItem = collectionId;
     this.draggedItemType = 'collection';
+    this.domMutatedDuringDrag = false;
+    this.dropCommitted = false;
 
     // Set the data for the drag operation
     try {
@@ -304,6 +344,9 @@ class DragDropService {
   // Handle drag end
   handleDragEnd(e) {
     e.target.classList.remove('dragging');
+    document.querySelectorAll('.collection-group.reordering').forEach((el) => {
+      el.classList.remove('reordering');
+    });
 
     // Remove any drag feedback element
     if (this.dragFeedbackElement && this.dragFeedbackElement.parentNode) {
@@ -435,7 +478,8 @@ class DragDropService {
         this.showDropFeedback(e.currentTarget, 'success');
 
         // Move collection to a different space
-        await dataService.updateCollection(data.id, { spaceId: targetSpaceId });
+        // Its place in the old workspace's order means nothing in the new one.
+        await dataService.updateCollection(data.id, { spaceId: targetSpaceId, position: undefined });
 
         // Trigger an event to notify that data has changed
         this.dispatchDataChangeEvent();

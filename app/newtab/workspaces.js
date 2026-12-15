@@ -11,15 +11,18 @@ import {
 import { initializeIconPicker } from './preferences.js';
 import dataService from '../services/data.js';
 import dragDropService from '../services/dragdrop.js';
+import { showFieldError } from '../components/dialogs.js';
 
 // Load spaces
 export async function loadSpaces() {
   try {
     const spaces = await dataService.getSpaces();
 
-    // Set first space as default active workspace if not already set
-    if (!activeWorkspace && spaces && spaces.length > 0) {
-      setActiveWorkspace(spaces[0].id);
+    // Default to the first space when none is active, or when the active one
+    // no longer exists (deleted, or replaced by a sync).
+    const activeExists = spaces.some((space) => space.id === activeWorkspace);
+    if (!activeExists) {
+      setActiveWorkspace(spaces.length > 0 ? spaces[0].id : '');
     }
 
     // Update workspaces list
@@ -76,6 +79,9 @@ export function renderWorkspaces(spaces) {
     // Rename button
     const renameBtn = document.createElement('button');
     renameBtn.className = 'workspace-action-btn';
+    renameBtn.type = 'button';
+    renameBtn.title = 'Edit workspace';
+    renameBtn.setAttribute('aria-label', `Edit workspace ${space.name}`);
     renameBtn.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -91,6 +97,9 @@ export function renderWorkspaces(spaces) {
     // Delete button
     const deleteBtn = document.createElement('button');
     deleteBtn.className = 'workspace-action-btn delete';
+    deleteBtn.type = 'button';
+    deleteBtn.title = 'Delete workspace';
+    deleteBtn.setAttribute('aria-label', `Delete workspace ${space.name}`);
     deleteBtn.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="3 6 5 6 21 6"></polyline>
@@ -146,7 +155,7 @@ export async function createWorkspace() {
   const icon = workspaceIconInput.value || 'briefcase';
 
   if (!name) {
-    alert('Please enter a workspace name');
+    showFieldError(workspaceNameInput, 'Give the workspace a name.');
     return;
   }
 
@@ -161,7 +170,7 @@ export async function createWorkspace() {
     hideWorkspaceModal();
   } catch (error) {
     console.error('Error creating workspace:', error);
-    alert('Error creating workspace. Please try again.');
+    showNotification('Could not create the workspace. Please try again.', 'error');
   }
 }
 
@@ -243,7 +252,7 @@ export async function renameWorkspace() {
   const icon = renameWorkspaceIconInput.value || 'briefcase';
 
   if (!name) {
-    alert('Please enter a workspace name');
+    showFieldError(renameWorkspaceNameInput, 'Give the workspace a name.');
     return;
   }
 
@@ -258,7 +267,7 @@ export async function renameWorkspace() {
     showNotification('Workspace renamed successfully');
   } catch (error) {
     console.error('Error renaming workspace:', error);
-    alert('Error renaming workspace. Please try again.');
+    showNotification('Could not save the workspace. Please try again.', 'error');
   }
 }
 
@@ -347,6 +356,6 @@ export async function deleteWorkspace() {
     }
   } catch (error) {
     console.error('Error deleting workspace:', error);
-    alert('Error deleting workspace. Please try again.');
+    showNotification('Could not delete the workspace. Please try again.', 'error');
   }
 }

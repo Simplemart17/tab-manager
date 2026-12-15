@@ -2,15 +2,12 @@
 
 import dataService from '../services/data.js';
 import dragDropService from '../services/dragdrop.js';
-import searchService from '../services/search.js';
 import searchFilters from '../components/search-filters.js';
-import smartGroupingService from '../services/smart-grouping.js';
 
 import { showNotification } from './utils.js';
 import {
   isSearchActive,
   spacesSortAscending,
-  selectedColorTheme,
   setSpacesSortAscending,
   setSelectedColorTheme,
 } from './state.js';
@@ -19,65 +16,48 @@ import { checkAuthenticationWithRetry, startSessionMonitoring } from './auth.js'
 import { loadUserPreferences, saveSettings, showSettingsModal, hideSettingsModal } from './preferences.js';
 import {
   loadSpaces,
-  renderWorkspaces,
-  updateCollectionSpaceSelect,
   createWorkspace,
   setActiveWorkspaceAndLoad,
   showWorkspaceModal,
   hideWorkspaceModal,
-  showRenameWorkspaceModal,
   hideRenameWorkspaceModal,
   renameWorkspace,
-  showDeleteWorkspaceModal,
   hideDeleteWorkspaceModal,
   deleteWorkspace,
 } from './workspaces.js';
 import {
   loadCollections,
-  renderCollections,
-  createCollectionGroup,
-  createCollectionTabCard,
   saveCollection,
-  openTabFromCollection,
-  removeTabFromCollection,
-  toggleCollectionCollapse,
   showSaveModal,
   hideSaveModal,
-  showMoveTabModal,
   hideMoveTabModal,
   moveTab,
-  showRenameCollectionModal,
   hideRenameCollectionModal,
   renameCollection,
-  showDeleteCollectionModal,
   hideDeleteCollectionModal,
   deleteCollection,
-  deduplicateTabs,
   saveBulkSelectedTabs,
   deleteBulkSelectedTabs,
-  showCollectionNoteModal,
   hideCollectionNoteModal,
   saveCollectionNote,
 } from './collections.js';
 import {
   loadOpenTabs,
-  renderOpenTabs,
-  createTabCard,
   toggleTabsPane,
-  openTabsPane,
   closeTabsPane,
-  toggleTabSelection,
-  updateBulkOperationsBar,
   deselectAllTabs,
+  setSelectionMode,
+  toggleSelectionMode,
 } from './tabs.js';
-import { searchTabsAndCollections, searchWeb, renderSearchResults } from './search.js';
-import { showSmartGroupModal, hideSmartGroupModal, renderSmartGroups, saveSmartGroups } from './smart-group.js';
+import { searchTabsAndCollections } from './search.js';
+import { showSmartGroupModal, hideSmartGroupModal, saveSmartGroups } from './smart-group.js';
 import { exportData, importData } from './import-export.js';
 import { initModalA11y } from '../components/modal-utils.js';
+import { initUserMenu } from './user-menu.js';
+import { startLiveUpdates } from './live-updates.js';
 
 // DOM Elements
 const collectionsList = document.getElementById('collections-list');
-const tabsContainer = document.getElementById('tabs-container');
 const searchInput = document.getElementById('search-input');
 const searchBtn = document.getElementById('search-btn');
 const searchFiltersContainer = document.createElement('div');
@@ -90,24 +70,16 @@ const saveAllTabsBtn = document.getElementById('save-all-tabs-btn');
 const newCollectionBtn = document.getElementById('new-collection-btn');
 const newWorkspaceBtn = document.getElementById('new-workspace-btn');
 const workspacesList = document.getElementById('workspaces-list');
-const collectionSpaceSelect = document.getElementById('collection-space');
 const exportDataBtn = document.getElementById('export-data-btn');
 const importDataBtn = document.getElementById('import-data-btn');
 const importDataFile = document.getElementById('import-data-file');
 
 // Save Collection Modal Elements
-const newCollectionOption = document.getElementById('new-collection-option');
-const existingCollectionOption = document.getElementById('existing-collection-option');
-const newCollectionForm = document.getElementById('new-collection-form');
-const existingCollectionForm = document.getElementById('existing-collection-form');
-const existingCollectionSelect = document.getElementById('existing-collection-select');
 
 // Tabs Pane Elements
 const tabsPane = document.getElementById('tabs-pane');
 const tabsToggleBtn = document.getElementById('tabs-toggle-btn');
 const closeTabsPaneBtn = document.getElementById('close-tabs-pane');
-const tabsCount = document.querySelector('.tabs-count');
-const tabsToggleIcon = document.querySelector('.tabs-toggle-icon');
 
 // Sidebar elements
 const sidebar = document.querySelector('.sidebar');
@@ -115,56 +87,33 @@ const sidebarToggle = document.getElementById('sidebar-toggle');
 const sortSpacesBtn = document.getElementById('sort-spaces-btn');
 
 // Modals
-const saveCollectionModal = document.getElementById('save-collection-modal');
-const settingsModal = document.getElementById('settings-modal');
-const workspaceModal = document.getElementById('workspace-modal');
-const renameWorkspaceModal = document.getElementById('rename-workspace-modal');
-const deleteWorkspaceModal = document.getElementById('delete-workspace-modal');
-const renameCollectionModal = document.getElementById('rename-collection-modal');
-const deleteCollectionModal = document.getElementById('delete-collection-modal');
-const moveTabModal = document.getElementById('move-tab-modal');
 
 // Save Collection Modal
-const collectionNameInput = document.getElementById('collection-name');
-const selectedTabsList = document.getElementById('selected-tabs');
 const cancelSaveBtn = document.getElementById('cancel-save');
 const confirmSaveBtn = document.getElementById('confirm-save');
 
 // Settings Modal
-const themeSelect = document.getElementById('theme-select');
 const cancelSettingsBtn = document.getElementById('cancel-settings');
 const saveSettingsBtn = document.getElementById('save-settings');
 const colorThemeButtons = document.querySelectorAll('.color-theme-btn');
 
 // Workspace Modal
-const workspaceNameInput = document.getElementById('workspace-name');
-const workspaceColorInput = document.getElementById('workspace-color');
-const workspaceIconInput = document.getElementById('workspace-icon');
-const workspaceIconGrid = document.getElementById('workspace-icon-grid');
 const cancelWorkspaceBtn = document.getElementById('cancel-workspace');
 const confirmWorkspaceBtn = document.getElementById('confirm-workspace');
 
 // Rename Workspace Modal
-const renameWorkspaceNameInput = document.getElementById('rename-workspace-name');
-const renameWorkspaceColorInput = document.getElementById('rename-workspace-color');
-const renameWorkspaceIconInput = document.getElementById('rename-workspace-icon');
-const renameWorkspaceIconGrid = document.getElementById('rename-workspace-icon-grid');
 const cancelRenameWorkspaceBtn = document.getElementById('cancel-rename-workspace');
 const confirmRenameWorkspaceBtn = document.getElementById('confirm-rename-workspace');
 
 // Delete Workspace Modal
-const migrateToWorkspaceSelect = document.getElementById('migrate-to-workspace');
-const workspaceCollectionsInfo = document.getElementById('workspace-collections-info');
 const cancelDeleteWorkspaceBtn = document.getElementById('cancel-delete-workspace');
 const confirmDeleteWorkspaceBtn = document.getElementById('confirm-delete-workspace');
 
 // Rename Collection Modal
-const renameCollectionNameInput = document.getElementById('rename-collection-name');
 const cancelRenameCollectionBtn = document.getElementById('cancel-rename-collection');
 const confirmRenameCollectionBtn = document.getElementById('confirm-rename-collection');
 
 // Delete Collection Modal
-const collectionTabsInfo = document.getElementById('collection-tabs-info');
 const cancelDeleteCollectionBtn = document.getElementById('cancel-delete-collection');
 const confirmDeleteCollectionBtn = document.getElementById('confirm-delete-collection');
 
@@ -175,21 +124,16 @@ const cancelMoveTabBtn = document.getElementById('cancel-move-tab');
 const confirmMoveTabBtn = document.getElementById('confirm-move-tab');
 
 // Bulk Operations
-const bulkOperationsBar = document.getElementById('bulk-operations-bar');
-const bulkSelectedCount = document.getElementById('bulk-selected-count');
 const bulkDeselectAllBtn = document.getElementById('bulk-deselect-all');
 const bulkSaveTabsBtn = document.getElementById('bulk-save-tabs');
 const bulkDeleteTabsBtn = document.getElementById('bulk-delete-tabs');
 
 // Smart Group Modal
-const smartGroupModal = document.getElementById('smart-group-modal');
-const smartGroupList = document.getElementById('smart-group-list');
 const cancelSmartGroupBtn = document.getElementById('cancel-smart-group');
 const confirmSmartGroupBtn = document.getElementById('confirm-smart-group');
 
 // Collection Note Modal
 const collectionNoteModal = document.getElementById('collection-note-modal');
-const collectionNoteInput = document.getElementById('collection-note-input');
 const cancelCollectionNoteBtn = document.getElementById('cancel-collection-note');
 const saveCollectionNoteBtn = document.getElementById('save-collection-note');
 
@@ -322,7 +266,7 @@ function setupEventListeners() {
           importData(jsonData);
         } catch (error) {
           console.error('Error reading file:', error);
-          alert('Error reading file. Please try again.');
+          showNotification('Could not read that file. Please try again.', 'error');
         }
       };
 
@@ -428,6 +372,21 @@ function setupEventListeners() {
     }
   });
 
+  // Selecting several tabs: the toolbar button turns the mode on and off,
+  // "Done" in the bar and Escape turn it off.
+  document.getElementById('bulk-select-toggle')?.addEventListener('click', () => {
+    toggleSelectionMode();
+  });
+  document.getElementById('bulk-done')?.addEventListener('click', () => {
+    setSelectionMode(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !document.body.classList.contains('selection-mode')) return;
+    // A dialog handles its own Escape, whichever of the two listeners runs first.
+    if (e.defaultPrevented || document.querySelector('.modal.show')) return;
+    setSelectionMode(false);
+  });
+
   // Bulk operations buttons
   bulkDeselectAllBtn.addEventListener('click', () => {
     deselectAllTabs();
@@ -483,8 +442,9 @@ function setupEventListeners() {
 
   collectionsList.addEventListener('drop', (e) => {
     e.preventDefault();
-    // Handle collection drop (could reorder or move to different workspace)
-    // Collection dropped
+    // A collection dragged up or down the list has already been moved in
+    // the page; store that order. (Search results are not a real list.)
+    if (!isSearchActive) dragDropService.commitCollectionOrder(collectionsList);
   });
 }
 
@@ -503,7 +463,7 @@ function syncTabs() {
   syncBtn.classList.add('syncing');
   syncBtn.disabled = true;
 
-  chrome.runtime.sendMessage({ action: 'syncTabs' }, (response) => {
+  chrome.runtime.sendMessage({ action: 'syncTabs' }, () => {
     // Refresh visible tabs after background sync completes
     loadOpenTabs();
 
@@ -517,14 +477,31 @@ function syncTabs() {
   });
 }
 
+// Re-read local data after a sync changed it. A re-render in the middle of a
+// drag would drop the card being dragged, so wait for the drag to finish.
+let refreshPending = false;
+
+async function refreshFromStore() {
+  if (dragDropService.draggedItem) {
+    refreshPending = true;
+    return;
+  }
+  refreshPending = false;
+  await loadUserPreferences();
+  await loadSpaces();
+  await loadCollections();
+  loadOpenTabs();
+}
+
+document.addEventListener('dragend', () => {
+  // Let the drop handler commit its change before re-rendering.
+  if (refreshPending) setTimeout(refreshFromStore, 300);
+});
+
 // Listen for messages from background script
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'refreshDataFromServer') {
-    // Refresh data from server (Supabase is now source of truth)
-    console.log('Refreshing data from server...');
-    loadSpaces();
-    loadCollections();
-    loadOpenTabs();
+    refreshFromStore();
 
     // Show notification if requested
     if (request.showNotification && request.message) {
@@ -591,78 +568,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (offlineBadge) offlineBadge.remove();
     }
 
-    // console.log("User authenticated successfully:", sessionResult.user?.email);
-    // Update header user UI
-    const userNameEl = document.getElementById('user-name');
-    const userAvatarEl = document.getElementById('user-avatar');
-    const userBtn = document.getElementById('user-btn');
-    const userMenu = document.getElementById('user-menu');
-    const userProfile = document.getElementById('user-profile');
-    const logoutLink = document.getElementById('logout-link');
-    const user = sessionResult.user;
-    const displayName =
-      (user?.user_metadata &&
-        (user.user_metadata.full_name || user.user_metadata.name)) ||
-      user?.email ||
-      'User';
-    if (userNameEl) userNameEl.textContent = displayName;
-    if (userAvatarEl)
-      userAvatarEl.textContent = (displayName || '?')
-        .trim()
-        .charAt(0)
-        .toUpperCase();
-
-    const closeUserMenu = () => {
-      if (!userProfile || !userBtn || !userMenu) return;
-      // Determine whether focus is currently inside the menu before we disable it
-      const activeEl = document.activeElement;
-      const focusInsideMenu = !!(activeEl && userMenu.contains(activeEl));
-
-      // Close menu UI
-      userProfile.classList.remove('open');
-      userBtn.setAttribute('aria-expanded', 'false');
-
-      // If focus is inside the menu, move it back to the trigger button first
-      if (focusInsideMenu) {
-        userBtn.focus();
-      }
-
-      // Prevent interaction/focus via inert instead of aria-hidden
-      userMenu.inert = true;
-    };
-
-    if (userBtn && userProfile) {
-      // Initialize in closed state
-      if (userMenu) userMenu.inert = true;
-
-      userBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const isOpen = userProfile.classList.contains('open');
-        if (isOpen) {
-          closeUserMenu();
-        } else {
-          userProfile.classList.add('open');
-          userBtn.setAttribute('aria-expanded', 'true');
-          if (userMenu) userMenu.inert = false;
-        }
-      });
-
-      document.addEventListener('click', (e) => {
-        if (!userProfile.contains(e.target) && e.target !== userBtn) {
-          closeUserMenu();
-        }
-      });
-    }
-    if (logoutLink) {
-      logoutLink.addEventListener('click', (e) => {
-        e.preventDefault();
-        chrome.runtime.sendMessage({ action: 'authLogout' }, () => {
-          window.location.href = chrome.runtime.getURL(
-            'app/pages/auth.html'
-          );
-        });
-      });
-    }
+    // Header account menu
+    initUserMenu(sessionResult.user);
 
     // Add click event listener to document to close tabs pane when clicking outside
     document.addEventListener('click', (e) => {
@@ -697,6 +604,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       pageLoadingEl.classList.add('hidden');
       setTimeout(() => pageLoadingEl.remove(), 300);
     }
+
+    // Pick up changes made on other devices. The page shows local data
+    // straight away and refreshes itself if the sync brings anything in.
+    if (!sessionResult.offline) {
+      chrome.runtime.sendMessage({ action: 'immediateSyncTabs' }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
+
+    // From here on, changes made on other devices arrive as they happen.
+    startLiveUpdates();
 
     // Initialize search filters
     await searchFilters.init(

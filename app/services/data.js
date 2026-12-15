@@ -1,7 +1,12 @@
 // app/services/data.js
 import dbService from './db.js';
-import { getSupabase, getCurrentUser } from './supabaseClient.js';
 import { generateUuid } from '../utils/uuid.js';
+import {
+  addCollectionDelete,
+  clearCollectionDelete,
+  addWorkspaceDelete,
+  getPendingDeletes,
+} from './pending-deletes.js';
 
 // Only http(s) URLs may be stored/imported so that later chrome.tabs.create
 // calls cannot be tricked into opening javascript:, data:, file:, chrome:, etc.
@@ -20,83 +25,50 @@ function sanitizeTabs(tabs) {
   return tabs.filter((t) => t && isSafeStoredUrl(t.url));
 }
 
-async function deleteWorkspaceFromSupabase(space) {
-  try {
-    const supabase = getSupabase();
-    if (!supabase || !space || !space.name) return;
-
-    const user = await getCurrentUser();
-    if (!user) return;
-
-    // Find remote workspaces for this user and space name
-    const { data: wsRows, error: wsErr } = await supabase
-      .from('workspaces')
-      .select('id')
-      .eq('user_id', user.id)
-      .eq('name', space.name);
-
-    if (wsErr) {
-      console.warn('Failed to load remote workspace for deletion:', wsErr.message || wsErr);
-      return;
-    }
-
-    if (!wsRows || wsRows.length === 0) return;
-
-    const workspaceIds = wsRows.map((w) => w.id);
-
-    // Load collections attached to these workspaces
-    const { data: collRows, error: collErr } = await supabase
-      .from('collections')
-      .select('id')
-      .eq('user_id', user.id)
-      .in('workspace_id', workspaceIds);
-
-    if (collErr) {
-      console.warn('Failed to load remote collections for workspace deletion:', collErr.message || collErr);
-    } else if (collRows && collRows.length) {
-      const collectionIds = collRows.map((c) => c.id);
-
-      // Delete tabs in these collections
-      const { error: tabsErr } = await supabase
-        .from('tabs')
-        .delete()
-        .in('collection_id', collectionIds)
-        .eq('user_id', user.id);
-      if (tabsErr) {
-        console.warn('Failed to delete remote tabs for workspace:', tabsErr.message || tabsErr);
-      }
-
-      // Delete collections themselves
-      const { error: collDelErr } = await supabase
-        .from('collections')
-        .delete()
-        .in('id', collectionIds)
-        .eq('user_id', user.id);
-      if (collDelErr) {
-        console.warn('Failed to delete remote collections for workspace:', collDelErr.message || collDelErr);
-      }
-    }
-
-    // Finally delete workspace records
-    const { error: wsDelErr } = await supabase
-      .from('workspaces')
-      .delete()
-      .in('id', workspaceIds)
-      .eq('user_id', user.id);
-    if (wsDelErr) {
-      console.warn('Failed to delete remote workspace:', wsDelErr.message || wsDelErr);
-    }
-  } catch (error) {
-    console.warn('Error deleting workspace from Supabase:', error?.message || error);
-  }
+// Imported tabs get new ids: an id copied from a file may already belong to a
+// different collection (or another account) in the cloud, where tab ids are
+// unique across all collections.
+function freshTabs(tabs) {
+  return sanitizeTabs(tabs).map((t) => ({ ...t, id: generateUuid() }));
 }
 
+// Sync bookkeeping kept on each space/collection record (see sync-service.js):
+//   syncDirty - changed on this device and not uploaded yet
+//   syncRev   - bumped on every local change, so an upload that finishes after
+//               a newer edit does not mark that edit as uploaded
+//   syncBase  - (collections) tab ids this device last knew to be in the cloud
+//   remoteId  - (spaces) id of the matching Supabase workspace
+function touched(record) {
+  return {
+    ...record,
+    updatedAt: Date.now(),
+    syncDirty: true,
+    syncRev: (record.syncRev || 0) + 1,
+  };
+}
 
+function withoutSyncFields(record) {
+  const { syncDirty, syncRev, syncBase, remoteId, importSourceId, neverUploaded, ...rest } = record;
+  return rest;
+}
 
 class DataService {
   constructor() {
     this.initialized = false;
     this._syncTimer = null;
+    this._syncTrigger = null;
+
+    // A page that closes within the debounce window (the popup, typically)
+    // would otherwise never ask for the sync it scheduled.
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('pagehide', () => {
+        if (this._syncTimer) {
+          clearTimeout(this._syncTimer);
+          this._syncTimer = null;
+          this._requestSync();
+        }
+      });
+    }
   }
 
   async init() {
@@ -108,31 +80,51 @@ class DataService {
   }
 
   /**
-   * Immediate dual-sync: trailing-debounced trigger that coalesces
-   * bursts of mutations (bulk delete, smart-group, import) into a
-   * single sync fire. The background worker runs bidirectionalSync.
+   * The service worker runs the sync itself; it cannot message itself, so it
+   * registers a direct trigger here. Pages leave this unset and message the
+   * worker instead.
+   */
+  setSyncTrigger(fn) {
+    this._syncTrigger = fn;
+  }
+
+  _requestSync() {
+    if (this._syncTrigger) {
+      try {
+        Promise.resolve(this._syncTrigger()).catch((error) => {
+          console.warn('Sync failed:', error?.message || error);
+        });
+      } catch (error) {
+        console.warn('Sync failed:', error?.message || error);
+      }
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage({ action: 'immediateSyncTabs' }, (response) => {
+        if (chrome.runtime.lastError) {
+          console.warn('Sync request failed:', chrome.runtime.lastError.message);
+        } else if (response?.error) {
+          console.warn('Sync failed:', response.error);
+        }
+      });
+    } catch (error) {
+      console.warn('Sync request error:', error.message);
+    }
+  }
+
+  /**
+   * Ask for a sync after a local change. Trailing-debounced so bursts of
+   * mutations (bulk delete, smart-group, import) become one request. The
+   * change itself is already safe: it is stored locally and flagged
+   * `syncDirty`, so it is uploaded by the next sync even if this request is
+   * lost.
    */
   immediateDualSync() {
     if (this._syncTimer) clearTimeout(this._syncTimer);
     this._syncTimer = setTimeout(() => {
       this._syncTimer = null;
-      try {
-        chrome.runtime.sendMessage({ action: 'immediateSyncTabs' }, (response) => {
-          if (response?.error) {
-            console.warn('Immediate sync failed:', response.error);
-          }
-        });
-      } catch (error) {
-        console.warn('Immediate sync error:', error.message);
-      }
+      this._requestSync();
     }, 250);
-  }
-
-  async createDefaultSpaces() {
-    const defaults = [];
-    for (const s of defaults) {
-      await dbService.addSpace(s);
-    }
   }
 
   /**
@@ -168,17 +160,15 @@ class DataService {
 
   async createSpace(name, color, icon = 'briefcase') {
     await this.init();
-    const space = {
+    const space = touched({
       id: generateUuid(),
       name,
       color,
       icon,
       createdAt: Date.now(),
-      updatedAt: Date.now()
-    };
+    });
     const result = await dbService.addSpace(space);
 
-    // Immediate dual-sync to Supabase
     this.immediateDualSync();
 
     return result;
@@ -186,55 +176,28 @@ class DataService {
 
   async updateSpace(id, updates) {
     await this.init();
-    const space = await dbService.getSpace(id);
-    if (!space) throw new Error(`Space with id ${id} not found`);
+    const [result] = await dbService.mutate('spaces', [id], ([space]) => {
+      if (!space) throw new Error(`Space with id ${id} not found`);
+      return [touched({ ...space, ...updates })];
+    });
 
-    const updatedSpace = {
-      ...space,
-      ...updates,
-      updatedAt: Date.now()
-    };
-
-    const result = await dbService.updateSpace(updatedSpace);
-
-    // Immediate dual-sync to Supabase
     this.immediateDualSync();
 
     return result;
   }
 
   async deleteSpace(id) {
-    await this.init();
-
-    // Capture the space before deleting for remote cleanup
-    const space = await dbService.getSpace(id);
-
-    // First, get all collections in this space
-    const collections = await dbService.getCollectionsBySpace(id);
-
-    // Delete all collections in this space
-    for (const collection of collections) {
-      await dbService.deleteCollection(collection.id);
-    }
-
-    // Delete the space locally
-    const result = await dbService.deleteSpace(id);
-
-    // Best-effort delete of corresponding workspace, collections and tabs from Supabase
-    if (space) {
-      await deleteWorkspaceFromSupabase(space);
-    }
-
-    // Immediate dual-sync to Supabase
-    this.immediateDualSync();
-
-    return result;
+    return this.deleteSpaceWithMigration(id, null);
   }
 
+  /**
+   * Delete a space. Its collections are moved to `targetSpaceId` when one is
+   * given, otherwise they are deleted with it. The cloud copy is cleaned up
+   * by the next sync from the pending-deletes list.
+   */
   async deleteSpaceWithMigration(spaceId, targetSpaceId) {
     await this.init();
 
-    // Capture the space before deleting so we can clean it up in Supabase
     const space = await dbService.getSpace(spaceId);
 
     // Validate that target space exists (when provided)
@@ -245,34 +208,37 @@ class DataService {
       }
     }
 
-    // Get all collections in the space to be deleted
+    // Record the cloud cleanup before touching local data, so a sync that
+    // runs halfway through cannot re-create what is being deleted.
+    if (space) {
+      await addWorkspaceDelete({
+        localId: spaceId,
+        remoteId: space.remoteId,
+        name: space.name,
+        // A space saved by an older version (no sync fields at all) may be
+        // in the cloud under its name without this device knowing its id.
+        // For any other space, a matching name proves nothing: another
+        // device may have created a workspace called the same.
+        matchByName: !space.remoteId && space.syncDirty === undefined && space.syncRev === undefined,
+        targetSpaceId: targetSpaceId || null,
+      });
+    }
+
     const collections = await dbService.getCollectionsBySpace(spaceId);
 
-    if (targetSpaceId) {
-      // Migrate collections to target space
-      for (const collection of collections) {
-        await dbService.updateCollection({
-          ...collection,
-          spaceId: targetSpaceId,
-          updatedAt: Date.now()
-        });
-      }
-    } else {
-      // Delete all collections if no target space specified
-      for (const collection of collections) {
+    for (const collection of collections) {
+      if (targetSpaceId) {
+        await dbService.mutate('collections', [collection.id], ([current]) =>
+          current ? [touched({ ...current, spaceId: targetSpaceId })] : []
+        );
+      } else {
+        await addCollectionDelete(collection.id);
         await dbService.deleteCollection(collection.id);
       }
     }
 
-    // Delete the space locally
     const result = await dbService.deleteSpace(spaceId);
 
-    // Best-effort delete of corresponding workspace (and its collections/tabs) from Supabase
-    if (space) {
-      await deleteWorkspaceFromSupabase(space);
-    }
-
-    // Immediate dual-sync to Supabase
     this.immediateDualSync();
 
     return result;
@@ -289,14 +255,11 @@ class DataService {
     const collections = await dbService.getCollectionsBySpace(sourceSpaceId);
 
     for (const collection of collections) {
-      await dbService.updateCollection({
-        ...collection,
-        spaceId: targetSpaceId,
-        updatedAt: Date.now()
-      });
+      await dbService.mutate('collections', [collection.id], ([current]) =>
+        current ? [touched({ ...current, spaceId: targetSpaceId })] : []
+      );
     }
 
-    // Immediate dual-sync to Supabase
     this.immediateDualSync();
 
     return collections.length;
@@ -318,110 +281,155 @@ class DataService {
     return dbService.getCollectionsBySpace(spaceId);
   }
 
-  async createCollection(name, spaceId, tabs = [], note = '') {
+  /**
+   * `id` is only given for a collection whose id must be the same on every
+   * device (see quick-save.js). If a collection with that id is already
+   * stored it is returned unchanged.
+   */
+  async createCollection(name, spaceId, tabs = [], note = '', id = null) {
     await this.init();
-    const collection = {
-      id: generateUuid(),
+
+    // A collection with this id was deleted here and the cloud does not know
+    // yet. Re-using the id now would merge the new collection with the old
+    // cloud copy and bring the deleted tabs back, so this one gets an id of
+    // its own and the delete goes ahead.
+    let fixedId = id;
+    if (fixedId && (await getPendingDeletes()).collections.includes(fixedId)) fixedId = null;
+
+    const collection = touched({
+      id: fixedId || generateUuid(),
       name,
       spaceId,
       tabs,
       note,
       createdAt: Date.now(),
-      updatedAt: Date.now()
-    };
-    const result = await dbService.addCollection(collection);
+      syncBase: [],
+      // Made here and not offered to the cloud yet. The sync engine removes
+      // the mark when it first uploads the collection or finds it in the
+      // cloud; see deleteCollection for what it is for.
+      neverUploaded: true,
+    });
 
-    // Immediate dual-sync to Supabase
-    this.immediateDualSync();
-
-    return result;
-  }
-
-  async updateCollection(id, updates) {
-    await this.init();
-    const collection = await dbService.getCollection(id);
-    if (!collection) throw new Error(`Collection with id ${id} not found`);
-
-    const updatedCollection = {
-      ...collection,
-      ...updates,
-      updatedAt: Date.now()
-    };
-
-    const result = await dbService.updateCollection(updatedCollection);
-
-    // Immediate dual-sync to Supabase
-    this.immediateDualSync();
-
-    return result;
-  }
-
-  async deleteCollection(id) {
-    await this.init();
-
-    // Delete locally first
-    const result = await dbService.deleteCollection(id);
-
-    // Best-effort delete in Supabase so pullAll does not resurrect it
-    try {
-      const supabase = getSupabase();
-      if (supabase) {
-        const user = await getCurrentUser();
-        if (user) {
-          // Delete tabs for this collection
-          const { error: tabsErr } = await supabase
-            .from('tabs')
-            .delete()
-            .eq('collection_id', id)
-            .eq('user_id', user.id);
-          if (tabsErr) {
-            console.warn('Failed to delete remote tabs for collection:', tabsErr.message || tabsErr);
-          }
-
-          // Delete the collection row itself
-          const { error: collErr } = await supabase
-            .from('collections')
-            .delete()
-            .eq('id', id)
-            .eq('user_id', user.id);
-          if (collErr) {
-            console.warn('Failed to delete remote collection:', collErr.message || collErr);
-          }
-        }
-      }
-    } catch (error) {
-      console.warn('Error deleting collection from Supabase:', error?.message || error);
+    let result = collection;
+    if (fixedId) {
+      await dbService.mutate('collections', [fixedId], ([current]) => {
+        if (!current) return [collection];
+        result = current;
+        return [];
+      });
+      if (result !== collection) return result;
+    } else {
+      result = await dbService.addCollection(collection);
     }
 
-    // Immediate dual-sync to Supabase
     this.immediateDualSync();
 
     return result;
   }
 
   /**
-   * Restore a previously-captured collection snapshot. Preserves the original
-   * UUID so sync doesn't resurrect as a duplicate — the row was hard-deleted
-   * locally and remotely, so this is a fresh insert under the same id.
+   * Read-modify-write one collection inside a single transaction.
+   * `change(current)` returns the fields to overwrite, or null to leave the
+   * collection untouched. Compute the new value from `current`, never from a
+   * copy read earlier: a sync may have merged in tabs from another device in
+   * between, and writing back an older tab list would delete them.
+   */
+  async _changeCollection(id, change) {
+    await this.init();
+    let changed = false;
+    let result;
+    await dbService.mutate('collections', [id], ([current]) => {
+      if (!current) throw new Error(`Collection with id ${id} not found`);
+      const patch = change(current);
+      if (!patch) {
+        result = current;
+        return [];
+      }
+      changed = true;
+      result = touched({ ...current, ...patch });
+      return [result];
+    });
+
+    if (changed) this.immediateDualSync();
+
+    return result;
+  }
+
+  /**
+   * `updates` is either an object of fields to overwrite, or a function
+   * `(current) => fields` for changes that depend on the stored value
+   * (anything that edits `tabs`).
+   */
+  async updateCollection(id, updates) {
+    return this._changeCollection(id, (current) =>
+      typeof updates === 'function' ? updates(current) : updates
+    );
+  }
+
+  /**
+   * Remember the order collections are shown in. This is a display setting
+   * of this device: it is stored on the records but not uploaded (the cloud
+   * has nowhere to keep it), so it does not mark them as changed.
+   */
+  async setCollectionOrder(orderedIds) {
+    await this.init();
+    for (let index = 0; index < orderedIds.length; index += 1) {
+      await dbService.mutate('collections', [orderedIds[index]], ([current]) =>
+        (current && current.position !== index ? [{ ...current, position: index }] : [])
+      );
+    }
+  }
+
+  async deleteCollection(id) {
+    await this.init();
+
+    // A collection that never left this device has nothing to delete in the
+    // cloud. Queuing a delete for it anyway is not harmless: another device
+    // may have created a collection with the same id on its own ("Quick
+    // saves" has one id per account), and the queued delete would remove
+    // that one. The check and the delete are one transaction, so a sync
+    // that is just starting to upload the collection cannot slip between.
+    const localOnly = await dbService.deleteIf(
+      'collections',
+      id,
+      (current) => Boolean(current) && current.neverUploaded === true
+    );
+    if (localOnly) return undefined;
+
+    // Remember the delete first: until the cloud copy is gone, a pull must
+    // not bring this collection back.
+    await addCollectionDelete(id);
+    const result = await dbService.deleteCollection(id);
+
+    this.immediateDualSync();
+
+    return result;
+  }
+
+  /**
+   * Restore a previously-captured collection snapshot under its original id
+   * (undo of a delete).
    */
   async restoreCollection(snapshot) {
     await this.init();
-    const now = Date.now();
-    const toInsert = {
+    // The entry goes first: while it is listed, a sync treats the collection
+    // as deleted.
+    await clearCollectionDelete(snapshot.id);
+    const toInsert = touched({
       ...snapshot,
       tabs: Array.isArray(snapshot.tabs) ? [...snapshot.tabs] : [],
-      updatedAt: now,
-    };
-    await dbService.addCollection(toInsert);
+      // The cloud delete may have run, fully or halfway (tabs gone, row
+      // still there). Claim to know nothing about the cloud copy, so the
+      // next sync uploads every tab instead of reading the missing ones as
+      // "removed on another device".
+      syncBase: [],
+    });
+    await dbService.mutate('collections', [toInsert.id], () => [toInsert]);
     this.immediateDualSync();
     return toInsert;
   }
 
   async addTabToCollection(collectionId, tab) {
-    await this.init();
-    const collection = await dbService.getCollection(collectionId);
-    if (!collection) throw new Error(`Collection with id ${collectionId} not found`);
-
     const tabToAdd = {
       id: generateUuid(),
       url: tab.url,
@@ -430,37 +438,22 @@ class DataService {
       addedAt: Date.now()
     };
 
-    const updatedCollection = {
-      ...collection,
-      tabs: [...(collection.tabs || []), tabToAdd],
-      updatedAt: Date.now()
-    };
+    return this.addTabsToCollection(collectionId, [tabToAdd]);
+  }
 
-    const result = await dbService.updateCollection(updatedCollection);
-
-    // Immediate dual-sync to Supabase
-    this.immediateDualSync();
-
-    return result;
+  /** Append already-formatted tab records (`{ id, url, title, favicon }`). */
+  async addTabsToCollection(collectionId, tabs) {
+    return this._changeCollection(collectionId, (collection) => ({
+      tabs: [...(collection.tabs || []), ...tabs],
+    }));
   }
 
   async removeTabFromCollection(tabId, collectionId) {
-    await this.init();
-    const collection = await dbService.getCollection(collectionId);
-    if (!collection) throw new Error(`Collection with id ${collectionId} not found`);
-
-    const updatedCollection = {
-      ...collection,
-      tabs: (collection.tabs || []).filter(tab => tab.id !== tabId),
-      updatedAt: Date.now()
-    };
-
-    const result = await dbService.updateCollection(updatedCollection);
-
-    // Immediate dual-sync to Supabase
-    this.immediateDualSync();
-
-    return result;
+    return this._changeCollection(collectionId, (collection) => {
+      const tabs = collection.tabs || [];
+      const remaining = tabs.filter((tab) => tab.id !== tabId);
+      return remaining.length === tabs.length ? null : { tabs: remaining };
+    });
   }
 
   /**
@@ -469,68 +462,61 @@ class DataService {
    * No-op if `tabId` isn't in the collection or already at `newIndex`.
    */
   async reorderTabInCollection(collectionId, tabId, newIndex) {
-    await this.init();
-    const collection = await dbService.getCollection(collectionId);
-    if (!collection) throw new Error(`Collection with id ${collectionId} not found`);
+    return this._changeCollection(collectionId, (collection) => {
+      const tabs = Array.isArray(collection.tabs) ? [...collection.tabs] : [];
+      const currentIndex = tabs.findIndex((t) => t.id === tabId);
+      if (currentIndex === -1) return null;
 
-    const tabs = Array.isArray(collection.tabs) ? [...collection.tabs] : [];
-    const currentIndex = tabs.findIndex((t) => t.id === tabId);
-    if (currentIndex === -1) return collection;
+      const [tab] = tabs.splice(currentIndex, 1);
+      const clamped = Math.max(0, Math.min(newIndex, tabs.length));
+      if (clamped === currentIndex) return null;
 
-    const [tab] = tabs.splice(currentIndex, 1);
-    const clamped = Math.max(0, Math.min(newIndex, tabs.length));
-    tabs.splice(clamped, 0, tab);
-
-    if (clamped === currentIndex) return collection;
-
-    const updated = { ...collection, tabs, updatedAt: Date.now() };
-    const result = await dbService.updateCollection(updated);
-    this.immediateDualSync();
-    return result;
+      tabs.splice(clamped, 0, tab);
+      return { tabs };
+    });
   }
 
   async moveTabBetweenCollections(sourceCollectionId, targetCollectionId, tabId, targetIndex = null) {
     await this.init();
-    const sourceCollection = await dbService.getCollection(sourceCollectionId);
-    if (!sourceCollection) throw new Error(`Source collection with id ${sourceCollectionId} not found`);
 
-    const targetCollection = await dbService.getCollection(targetCollectionId);
-    if (!targetCollection) throw new Error(`Target collection with id ${targetCollectionId} not found`);
-
-    // Find the tab to move
-    const tabIndex = (sourceCollection.tabs || []).findIndex(tab => tab.id === tabId);
-    if (tabIndex === -1) throw new Error(`Tab with id ${tabId} not found in source collection`);
-
-    const tabToMove = sourceCollection.tabs[tabIndex];
-
-    // Remove from source collection
-    const updatedSourceCollection = {
-      ...sourceCollection,
-      tabs: sourceCollection.tabs.filter(tab => tab.id !== tabId),
-      updatedAt: Date.now()
-    };
-
-    // Insert into target collection. If `targetIndex` is null, append;
-    // otherwise insert at the clamped position.
-    const targetTabs = [...(targetCollection.tabs || [])];
-    if (targetIndex === null || targetIndex === undefined) {
-      targetTabs.push(tabToMove);
-    } else {
-      const clamped = Math.max(0, Math.min(targetIndex, targetTabs.length));
-      targetTabs.splice(clamped, 0, tabToMove);
+    if (sourceCollectionId === targetCollectionId) {
+      const collection = await dbService.getCollection(sourceCollectionId);
+      const index = targetIndex === null || targetIndex === undefined
+        ? (collection?.tabs || []).length
+        : targetIndex;
+      return this.reorderTabInCollection(sourceCollectionId, tabId, index);
     }
 
-    const updatedTargetCollection = {
-      ...targetCollection,
-      tabs: targetTabs,
-      updatedAt: Date.now()
-    };
+    // Both collections change in one transaction: the tab is never in
+    // neither of them, whatever else is writing at the same time.
+    const [, result] = await dbService.mutate(
+      'collections',
+      [sourceCollectionId, targetCollectionId],
+      ([sourceCollection, targetCollection]) => {
+        if (!sourceCollection) throw new Error(`Source collection with id ${sourceCollectionId} not found`);
+        if (!targetCollection) throw new Error(`Target collection with id ${targetCollectionId} not found`);
 
-    // Update both collections
-    await dbService.updateCollection(updatedSourceCollection);
-    const result = await dbService.updateCollection(updatedTargetCollection);
+        const sourceTabs = sourceCollection.tabs || [];
+        const tabToMove = sourceTabs.find((tab) => tab.id === tabId);
+        if (!tabToMove) throw new Error(`Tab with id ${tabId} not found in source collection`);
 
-    // Immediate dual-sync to Supabase
+        // Insert into target collection. If `targetIndex` is null, append;
+        // otherwise insert at the clamped position.
+        const targetTabs = [...(targetCollection.tabs || [])];
+        if (targetIndex === null || targetIndex === undefined) {
+          targetTabs.push(tabToMove);
+        } else {
+          const clamped = Math.max(0, Math.min(targetIndex, targetTabs.length));
+          targetTabs.splice(clamped, 0, tabToMove);
+        }
+
+        return [
+          touched({ ...sourceCollection, tabs: sourceTabs.filter((tab) => tab.id !== tabId) }),
+          touched({ ...targetCollection, tabs: targetTabs }),
+        ];
+      }
+    );
+
     this.immediateDualSync();
 
     return result;
@@ -563,8 +549,8 @@ class DataService {
     const settings = await dbService.getSettings();
 
     return {
-      spaces,
-      collections,
+      spaces: spaces.map(withoutSyncFields),
+      collections: collections.map(withoutSyncFields),
       settings,
       exportDate: new Date().toISOString()
     };
@@ -589,6 +575,11 @@ class DataService {
     for (const collection of existingCollections) {
       existingCollectionsById[collection.id] = collection;
     }
+    // A collection imported earlier may live under a new id by now.
+    for (const collection of existingCollections) {
+      const source = collection.importSourceId;
+      if (source && !existingCollectionsById[source]) existingCollectionsById[source] = collection;
+    }
 
     let result;
 
@@ -609,12 +600,15 @@ class DataService {
         if (existingSpacesByName[spaceName]) {
           // Space with this name already exists
           targetSpace = existingSpacesByName[spaceName];
+        } else if (existingSpacesById[space.id]) {
+          // Same space under a newer name (renamed since the export).
+          targetSpace = existingSpacesById[space.id];
         } else {
           // Create new space with default icon if not provided
-          const spaceToAdd = {
-            ...space,
+          const spaceToAdd = touched({
+            ...withoutSyncFields(space),
             icon: space.icon || 'briefcase'
-          };
+          });
           await dbService.addSpace(spaceToAdd);
           targetSpace = spaceToAdd;
           existingSpacesByName[spaceName] = spaceToAdd;
@@ -656,31 +650,35 @@ class DataService {
 
         if (existingCollection) {
           // Collection exists - merge tabs (avoid duplicates by URL)
-          const existingTabUrls = new Set(
-            (existingCollection.tabs || []).map(t => t.url.toLowerCase())
-          );
-
-          const newTabs = sanitizeTabs(collection.tabs).filter(
-            tab => !existingTabUrls.has(tab.url.toLowerCase())
-          );
-
-          if (newTabs.length > 0) {
-            const updatedTabs = [...(existingCollection.tabs || []), ...newTabs];
-            await dbService.updateCollection({
-              ...existingCollection,
-              tabs: updatedTabs,
-              updatedAt: Date.now()
-            });
-            tabsAdded += newTabs.length;
-          }
+          let added = 0;
+          await dbService.mutate('collections', [existingCollection.id], ([current]) => {
+            if (!current) return [];
+            const existingTabUrls = new Set(
+              (current.tabs || []).map(t => String(t.url || '').toLowerCase())
+            );
+            const newTabs = freshTabs(collection.tabs).filter(
+              tab => !existingTabUrls.has(tab.url.toLowerCase())
+            );
+            added = newTabs.length;
+            if (added === 0) return [];
+            return [touched({ ...current, tabs: [...(current.tabs || []), ...newTabs] })];
+          });
+          tabsAdded += added;
         } else {
-          // New collection - add it with corrected spaceId
-          const safeTabs = sanitizeTabs(collection.tabs);
-          const collectionToAdd = {
-            ...collection,
+          // Not on this device: add it under the id in the file, so a backup
+          // of this account's own data lines up with the cloud copy (the
+          // first sync then pairs the tabs by URL; `syncBase` stays unset
+          // for that). `importSourceId` remembers the file's id: if that id
+          // turns out to belong to another account, the sync gives the
+          // collection a new one, and a second import of the same file
+          // still finds it.
+          const safeTabs = freshTabs(collection.tabs);
+          const collectionToAdd = touched({
+            ...withoutSyncFields(collection),
+            importSourceId: collection.id,
             tabs: safeTabs,
             spaceId: collectionSpaceId
-          };
+          });
           await dbService.addCollection(collectionToAdd);
           existingCollectionsById[collection.id] = collectionToAdd;
           collectionsAdded++;
@@ -705,10 +703,12 @@ class DataService {
       throw new Error('Unrecognized data format for import');
     }
 
-    // Trigger sync to Supabase immediately after import via background script
+    // Upload the imported data now (manual sync, so the page shows the result)
     try {
       chrome.runtime.sendMessage({ action: 'syncTabs' }, (response) => {
-        if (response?.error) {
+        if (chrome.runtime.lastError) {
+          console.warn('Failed to sync imported data:', chrome.runtime.lastError.message);
+        } else if (response?.error) {
           console.warn('Failed to sync imported data:', response.error);
         }
       });
@@ -751,14 +751,13 @@ class DataService {
       } else {
         // Create a new space for this group
         spaceId = generateUuid();
-        const space = {
+        const space = touched({
           id: spaceId,
           name: group.name,
           color: this.getRandomColor(),
           icon: 'briefcase',
-          createdAt: Date.now(),
-          updatedAt: Date.now()
-        };
+          createdAt: Date.now()
+        });
 
         await dbService.addSpace(space);
         existingSpacesByName[spaceName] = space;
@@ -793,31 +792,28 @@ class DataService {
 
         if (existingCollectionInSpace) {
           // Merge tabs into existing collection (avoid duplicates by URL)
-          const existingTabUrls = new Set(
-            (existingCollectionInSpace.tabs || []).map(t => t.url.toLowerCase())
-          );
-
-          const newTabs = tabs.filter(tab => !existingTabUrls.has(tab.url.toLowerCase()));
-
-          if (newTabs.length > 0) {
-            const updatedTabs = [...(existingCollectionInSpace.tabs || []), ...newTabs];
-            await dbService.updateCollection({
-              ...existingCollectionInSpace,
-              tabs: updatedTabs,
-              updatedAt: Date.now()
-            });
-            stats.tabs += newTabs.length;
-          }
+          let added = 0;
+          await dbService.mutate('collections', [existingCollectionInSpace.id], ([current]) => {
+            if (!current) return [];
+            const existingTabUrls = new Set(
+              (current.tabs || []).map(t => String(t.url || '').toLowerCase())
+            );
+            const newTabs = tabs.filter(tab => !existingTabUrls.has(tab.url.toLowerCase()));
+            added = newTabs.length;
+            if (added === 0) return [];
+            return [touched({ ...current, tabs: [...(current.tabs || []), ...newTabs] })];
+          });
+          stats.tabs += added;
         } else {
           // Create new collection
-          const collection = {
+          const collection = touched({
             id: collectionId,
             name: list.title,
             tabs,
             spaceId,
             createdAt: Date.now(),
-            updatedAt: Date.now()
-          };
+            syncBase: []
+          });
 
           await dbService.addCollection(collection);
           existingCollectionsById[collectionId] = collection;

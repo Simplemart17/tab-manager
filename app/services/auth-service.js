@@ -39,6 +39,19 @@ export async function signIn({ email, password }) {
   return { data, error };
 }
 
+/**
+ * Finish a Google sign-in started on the auth page. `token` is the ID token
+ * Google returned; `nonce` is the unhashed value whose SHA-256 was sent to
+ * Google, so Supabase can check the token was issued for this attempt.
+ */
+export async function signInWithGoogleIdToken({ token, nonce }) {
+  const supabase = getSupabase();
+  if (!supabase) return { error: { message: 'Supabase not configured' } };
+  if (!token) return { error: { message: 'Google did not return a sign-in token.' } };
+  const { data, error } = await supabase.auth.signInWithIdToken({ provider: 'google', token, nonce });
+  return { data, error };
+}
+
 export async function signOut() {
   const supabase = getSupabase();
   if (!supabase) return { error: { message: 'Supabase not configured' } };

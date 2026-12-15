@@ -2,29 +2,20 @@
 
 /* App Logo */
 .app-logo {
-  position: relative;
-  display: inline-block;
-  line-height: 1;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .app-logo .simple {
   color: var(--primary-color);
   font-size: 18px;
 }
 .app-logo .plus {
-  /* position: absolute; */
-  right: 68px;
-  bottom: -14px;
-  font-size: 18px;
-  opacity: 0.9;
+  font-size: 20px;
+  line-height: 1;
   color: var(--text-secondary);
-}
-.app-logo.small .simple {
-  font-size: 18px;
-}
-.app-logo.small .plus {
-  font-size: 18px;
-  right: 68px;
-  bottom: -14px;
 }
 
 .grenze-gotisch-simple {
@@ -674,4 +665,61 @@ a:focus-visible {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* New workspace form */
+.swatch-picker {
+  border: none;
+  padding: 0;
+  margin: 14px 0 18px;
+}
+.swatch-picker legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.swatch {
+  position: relative;
+  display: inline-flex;
+  cursor: pointer;
+}
+.swatch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.swatch-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--surface-color, #fff);
+  box-shadow: 0 0 0 1px var(--border-color);
+}
+.swatch input:checked + .swatch-dot {
+  box-shadow: 0 0 0 2px var(--text-color);
+}
+.swatch input:focus-visible + .swatch-dot {
+  box-shadow: 0 0 0 2px var(--primary-color), 0 0 0 4px rgba(145, 76, 230, 0.3);
+}
+
+/* Inline validation message under a form control */
+.field-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #d32f2f;
+}
+.modal-content input.invalid {
+  border-color: #d32f2f;
 }

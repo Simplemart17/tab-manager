@@ -1,14 +1,13 @@
 // Search functions for the newtab page
 
-import { showNotification } from './utils.js';
 import {
   searchResults,
-  isSearchActive,
   setIsSearchActive,
   setSearchResults,
 } from './state.js';
 import searchService from '../services/search.js';
 import searchFilters from '../components/search-filters.js';
+import { keepSelected } from './tabs.js';
 
 // Search tabs and collections
 export async function searchTabsAndCollections(query) {
@@ -44,6 +43,20 @@ export async function searchTabsAndCollections(query) {
   }
 }
 
+// Run the current search again after saved data changed, so the results do
+// not keep showing tabs that were removed. Unlike a search the user typed,
+// this never falls back to a web search.
+export async function refreshSearchResults() {
+  const query = document.getElementById('search-input')?.value || '';
+  try {
+    const { filters } = searchFilters.getActiveFilters();
+    setSearchResults(await searchService.searchTabs(query, filters));
+  } catch (error) {
+    console.error('Error refreshing search results:', error);
+  }
+  renderSearchResults();
+}
+
 // Search the web
 export function searchWeb(query) {
   // Open a new tab with the search query
@@ -59,6 +72,7 @@ export function renderSearchResults() {
 
   // Clear collections list
   collectionsList.innerHTML = '';
+  keepSelected(new Set(searchResults.map((result) => result.tab.id)));
 
   // Create search results header
   const searchHeader = document.createElement('div');

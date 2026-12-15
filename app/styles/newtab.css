@@ -6,20 +6,21 @@
 
 /* App Logo */
 .app-logo {
-  position: relative;
-  display: inline-block;
-  line-height: 1;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .app-logo .simple {
   color: var(--primary-color);
   font-size: 24px;
 }
+/* The script "Plus" sits beside the wordmark on the same baseline; it used
+   to hang below it and run into the letters. */
 .app-logo .plus {
-  position: absolute;
-  right: 0px;
-  bottom: -16px;
-  font-size: 24px;
-  opacity: 0.9;
+  font-size: 26px;
+  line-height: 1;
   color: var(--text-secondary);
 }
 
@@ -252,7 +253,7 @@ body {
 }
 
 .header-btn:hover {
-  background-color: var(--surface-color);
+  background-color: rgba(var(--primary-color-rgb), 0.08);
   color: var(--primary-color);
 }
 
@@ -352,20 +353,25 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  max-width: 260px;
   background: none;
-  border: none;
-  padding: 4px 8px;
-  border-radius: var(--border-radius);
+  border: 1px solid transparent;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
   color: var(--text-color);
+  font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.user-btn:hover {
-  background-color: var(--surface-color);
+.user-btn:hover,
+.user-profile.open .user-btn {
+  background-color: rgba(var(--primary-color-rgb), 0.08);
+  border-color: var(--border-color);
 }
 
 .avatar {
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -386,42 +392,143 @@ body {
 .user-name {
   font-size: 14px;
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+.user-chevron {
+  flex: none;
+  color: var(--text-secondary);
+  transition: transform 0.2s ease;
+}
+
+.user-profile.open .user-chevron {
+  transform: rotate(180deg);
+}
+
+/* Account menu. Opens on click only (see user-menu.js); the panel is always
+   rendered so it can fade, and `inert` keeps it out of reach while closed. */
 .user-dropdown {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 8px);
   right: 0;
-  width: 150px;
-  background-color: var(--background-color);
+  width: 264px;
+  padding: 6px;
+  background-color: var(--modal-bg);
   border: 1px solid var(--border-color);
-  border-radius: var(--border-radius);
-  box-shadow: var(--shadow-md);
-  padding: 8px 0;
-  display: none;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
   z-index: 100;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px) scale(0.98);
+  transform-origin: top right;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s linear 0.14s;
 }
 
-.user-profile:hover .user-dropdown {
-  display: block;
+[data-theme="dark"] .user-dropdown {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
 }
-/* Also allow click-to-open via .open class */
+
 .user-profile.open .user-dropdown {
-  display: block;
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s;
 }
 
-.user-dropdown a {
-  display: block;
-  padding: 8px 16px;
-  color: var(--text-color);
-  text-decoration: none;
+.user-dropdown-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 10px;
+}
+
+.user-dropdown-identity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.user-dropdown-name {
   font-size: 14px;
-  transition: all 0.2s;
+  font-weight: 600;
+  color: var(--text-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.user-dropdown a:hover {
-  background-color: var(--surface-color);
-  color: var(--primary-color);
+.user-dropdown-email {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-dropdown-email:empty {
+  display: none;
+}
+
+.user-dropdown-divider {
+  height: 1px;
+  margin: 2px 4px 6px;
+  background-color: var(--border-color);
+}
+
+.user-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-color);
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.user-dropdown-item svg {
+  flex: none;
+  color: var(--text-secondary);
+  transition: color 0.12s ease;
+}
+
+.user-dropdown-item:hover,
+.user-dropdown-item:focus-visible {
+  background-color: rgba(var(--primary-color-rgb), 0.1);
+}
+
+.user-dropdown-item.danger:hover,
+.user-dropdown-item.danger:focus-visible {
+  background-color: rgba(244, 67, 54, 0.1);
+  color: var(--error-color);
+}
+
+.user-dropdown-item.danger:hover svg,
+.user-dropdown-item.danger:focus-visible svg {
+  color: var(--error-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-dropdown,
+  .user-profile.open .user-dropdown,
+  .user-chevron {
+    transition: none;
+    transform: none;
+  }
+
+  .user-profile.open .user-chevron {
+    transform: rotate(180deg);
+  }
 }
 
 /* Main Content */
@@ -763,23 +870,29 @@ button[title]:hover::after {
   padding: 0 16px;
 }
 
-/* Tab Card in Collection */
+/* Tab Card in Collection: icon band on top, title and site below */
 .collection-tab-card {
   position: relative;
   display: flex;
   flex-direction: column;
   border-radius: 8px;
   background-color: var(--card-bg);
-  transition: all 0.2s;
+  transition: transform 0.2s, box-shadow 0.2s;
   cursor: pointer;
   overflow: hidden;
   height: 100%;
   box-shadow: var(--shadow-sm);
 }
 
-.collection-tab-card:hover {
+.collection-tab-card:hover,
+.collection-tab-card:focus-within {
   transform: translateY(-4px);
   box-shadow: var(--shadow-md);
+}
+
+.collection-tab-card:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
 }
 
 /* Dragged card stays in the flow as a low-contrast placeholder so siblings
@@ -837,33 +950,45 @@ button[title]:hover::after {
   text-overflow: ellipsis;
 }
 
-.collection-tab-actions-left {
+/* Move (top left) and open / remove (top right) sit over the icon band.
+   Shown on hover and whenever the card or one of its buttons has keyboard
+   focus. */
+.collection-tab-actions-left,
+.collection-tab-actions {
   position: absolute;
   top: 8px;
-  left: 8px;
   display: flex;
   gap: 8px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.2s;
 }
 
-.collection-tab-card:hover .collection-tab-actions-left {
+.collection-tab-actions-left {
+  left: 8px;
+}
+
+.collection-tab-actions {
+  right: 8px;
+}
+
+.collection-tab-card:hover .collection-tab-actions-left,
+.collection-tab-card:hover .collection-tab-actions,
+.collection-tab-card:focus-visible .collection-tab-actions-left,
+.collection-tab-card:focus-visible .collection-tab-actions,
+.collection-tab-card:focus-within .collection-tab-actions-left,
+.collection-tab-card:focus-within .collection-tab-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.collection-tab-actions {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  gap: 8px;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-
-.collection-tab-card:hover .collection-tab-actions {
-  opacity: 1;
+/* No hover on touch screens: keep them reachable. */
+@media (hover: none) {
+  .collection-tab-actions-left,
+  .collection-tab-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .collection-tab-btn {
@@ -874,18 +999,20 @@ button[title]:hover::after {
   height: 28px;
   cursor: pointer;
   color: white;
-  transition: all 0.2s;
+  transition: background-color 0.2s, color 0.2s;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.collection-tab-btn:hover {
+.collection-tab-btn:hover,
+.collection-tab-btn:focus-visible {
   background: rgba(0, 0, 0, 0.5);
   color: white;
 }
 
-.collection-tab-btn.delete:hover {
+.collection-tab-btn.delete:hover,
+.collection-tab-btn.delete:focus-visible {
   background: rgba(220, 53, 69, 0.8);
   color: white;
 }
@@ -895,12 +1022,14 @@ button[title]:hover::after {
   color: var(--text-color);
 }
 
-[data-theme="light"] .collection-tab-btn:hover {
+[data-theme="light"] .collection-tab-btn:hover,
+[data-theme="light"] .collection-tab-btn:focus-visible {
   background: rgba(0, 0, 0, 0.2);
   color: var(--text-color);
 }
 
-[data-theme="light"] .collection-tab-btn.delete:hover {
+[data-theme="light"] .collection-tab-btn.delete:hover,
+[data-theme="light"] .collection-tab-btn.delete:focus-visible {
   background: rgba(220, 53, 69, 0.2);
   color: var(--error-color);
 }
@@ -1389,54 +1518,71 @@ button[title]:hover::after {
   gap: 4px;
 }
 
-/* Tabs Toggle Button */
-.tabs-toggle-container {
-  position: fixed;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 10;
-}
-
-.tabs-toggle-btn {
+/* Toolbar beside the "Collections" heading: Select, Open tabs, New Collection */
+.section-actions {
   display: flex;
   align-items: center;
-  background-color: var(--primary-color);
-  color: white;
-  border: none;
-  padding: 12px 16px;
-  border-radius: 24px 0 0 24px;
-  cursor: pointer;
-  box-shadow: var(--shadow-md);
-  transition: all 0.3s ease;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
-.tabs-toggle-btn:hover {
-  background-color: var(--primary-dark);
-  padding-right: 20px;
+.toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  background-color: var(--surface-color);
+  color: var(--text-color);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.toolbar-btn:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.toolbar-btn:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+.toolbar-btn.active,
+.toolbar-btn[aria-expanded="true"] {
+  background-color: var(--accent-element-bg);
+  border-color: var(--primary-color);
+  color: var(--primary-color);
 }
 
 .tabs-count {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  background-color: white;
-  color: var(--primary-color);
-  border-radius: 50%;
-  font-weight: bold;
-  margin-right: 8px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  background-color: var(--primary-color);
+  color: white;
+  border-radius: 10px;
+  font-weight: 600;
   font-size: 12px;
-}
-
-.tabs-toggle-text {
-  margin-right: 8px;
-  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .tabs-toggle-icon {
   transition: transform 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs-toggle-icon {
+    transition: none;
+  }
 }
 
 /* Tabs Pane */
@@ -1575,7 +1721,8 @@ button[title]:hover::after {
   display: none;
   justify-content: center;
   align-items: center;
-  z-index: 20;
+  /* Above the header menu, filters panel and bulk bar (100); below notifications (1000). */
+  z-index: 500;
 }
 
 .modal.show {
@@ -1942,18 +2089,23 @@ button[title]:hover::after {
   margin-top: 15px;
 }
 
-/* Workspace and Collection Action Buttons */
+/* Workspace and Collection Action Buttons.
+   Always visible, in a quiet colour, so they can be found without hovering
+   (and reached by keyboard and touch); they gain contrast on the row the
+   pointer or focus is on. */
 .workspace-actions {
   display: flex;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
-  will-change: opacity;
+  flex: none;
+  gap: 2px;
+  margin-left: 8px;
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
 }
 
-.sidebar-item:hover .workspace-actions {
+.sidebar-item:hover .workspace-actions,
+.sidebar-item:focus-within .workspace-actions,
+.sidebar-item.active .workspace-actions {
   opacity: 1;
-  pointer-events: auto;
 }
 
 .workspace-action-btn {
@@ -1961,21 +2113,36 @@ button[title]:hover::after {
   border: none;
   cursor: pointer;
   color: var(--text-secondary);
-  padding: 4px;
-  border-radius: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.workspace-action-btn:hover {
-  background-color: rgba(0, 0, 0, 0.05);
+.workspace-action-btn:hover,
+.workspace-action-btn:focus-visible {
+  background-color: rgba(var(--primary-color-rgb), 0.14);
   color: var(--primary-color);
 }
 
-.workspace-action-btn.delete:hover {
+.workspace-action-btn.delete:hover,
+.workspace-action-btn.delete:focus-visible {
+  background-color: rgba(244, 67, 54, 0.12);
   color: var(--error-color);
+}
+
+/* Long workspace names give way to the buttons instead of pushing them out. */
+.sidebar-item .icon-text-container {
+  min-width: 0;
+}
+
+.sidebar-item .icon-text-container > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .collection-header {
@@ -1984,17 +2151,15 @@ button[title]:hover::after {
 
 .collection-actions {
   display: flex;
-  gap: 4px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
-  margin-left: 8px;
-  will-change: opacity;
+  gap: 2px;
+  margin-left: 4px;
+  opacity: 0.6;
+  transition: opacity 0.15s ease;
 }
 
-.collection-header:hover .collection-actions {
+.collection-header:hover .collection-actions,
+.collection-header:focus-within .collection-actions {
   opacity: 1;
-  pointer-events: auto;
 }
 
 .collection-action-btn {
@@ -2002,25 +2167,58 @@ button[title]:hover::after {
   border: none;
   cursor: pointer;
   color: var(--text-secondary);
-  padding: 4px;
-  border-radius: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.collection-action-btn:hover {
-  background-color: rgba(0, 0, 0, 0.05);
+.collection-action-btn:hover,
+.collection-action-btn:focus-visible {
+  background-color: rgba(var(--primary-color-rgb), 0.12);
   color: var(--primary-color);
 }
 
-.collection-action-btn.delete:hover {
+.collection-action-btn.delete:hover,
+.collection-action-btn.delete:focus-visible {
+  background-color: rgba(244, 67, 54, 0.12);
   color: var(--error-color);
 }
 
-.collection-action-btn.dedupe:hover {
+.collection-action-btn.dedupe:hover,
+.collection-action-btn.dedupe:focus-visible {
   color: var(--accent-color);
+}
+
+/* Inline form validation (see components/dialogs.js) */
+.field-error {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--error-color);
+  text-align: left;
+}
+
+input.invalid,
+select.invalid,
+textarea.invalid {
+  border-color: var(--error-color) !important;
+  box-shadow: 0 0 0 3px rgba(244, 67, 54, 0.15);
+}
+
+/* Confirmation dialog */
+.confirm-modal-content {
+  max-width: 420px;
+}
+
+.confirm-modal-message {
+  margin: 8px 0 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 /* Warning and Info Boxes */
@@ -2342,7 +2540,7 @@ button[title]:hover::after {
 
 .collection-tab-card.selected {
   background-color: var(--accent-element-bg);
-  border-color: var(--accent-element-border);
+  box-shadow: 0 0 0 2px var(--primary-color);
 }
 
 .tab-card.selected {
@@ -2350,30 +2548,54 @@ button[title]:hover::after {
   border-color: var(--accent-element-border);
 }
 
-/* Bulk Select Toggle */
-.bulk-select-toggle {
-  display: flex;
+/* Selecting several tabs: while the mode is on, each saved tab shows a
+   check box in its top-left corner and a click selects instead of opening. */
+.collection-tab-check {
+  display: none;
+  position: absolute;
+  top: 8px;
+  left: 8px;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border-color);
+  border-radius: 5px;
   background-color: var(--surface-color);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--text-color);
-  transition: all 0.2s;
+  color: transparent;
 }
 
-.bulk-select-toggle:hover {
-  background-color: var(--background-color);
-  border-color: var(--primary-color);
+.selection-mode .collection-tab-check {
+  display: inline-flex;
 }
 
-.bulk-select-toggle.active {
+.selection-mode .collection-tab-card.selected .collection-tab-check {
   background-color: var(--primary-color);
-  color: white;
   border-color: var(--primary-color);
+  color: white;
+}
+
+/* Move / open / remove would compete with the click that selects */
+.selection-mode .collection-tab-actions-left,
+.selection-mode .collection-tab-actions {
+  display: none;
+}
+
+/* Leave room for the bar at the bottom of the page */
+.selection-mode .content-area {
+  padding-bottom: 88px;
+}
+
+.bulk-operations-bar .button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* A collection being dragged to a new place in the list */
+.collection-group.reordering {
+  outline: 2px dashed var(--primary-color);
+  outline-offset: 2px;
+  opacity: 0.85;
 }
 
 /* Collection Header Right Section Enhancement */

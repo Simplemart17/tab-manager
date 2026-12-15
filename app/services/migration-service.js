@@ -1,5 +1,5 @@
 import { getSupabase, getCurrentUser } from './supabaseClient.js';
-import { syncAll } from './sync-service.js';
+import { requestSync } from './sync-service.js';
 
 export async function migrateLocalToCloud() {
   const supabase = getSupabase();
@@ -7,7 +7,7 @@ export async function migrateLocalToCloud() {
   const user = await getCurrentUser();
   if (!user) return { ok: false, reason: 'Not signed in' };
 
-  // For now, reuse syncAll as initial migration path
-  return await syncAll();
+  // A regular sync uploads everything that only exists locally.
+  return await requestSync();
 }
 

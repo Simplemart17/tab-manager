@@ -2,6 +2,7 @@
 import dataService from '../services/data.js';
 import { generateUuid } from '../utils/uuid.js';
 import { initModalA11y } from '../components/modal-utils.js';
+import { showFieldError, clearFieldErrors } from '../components/dialogs.js';
 import { safeFaviconSrc } from './favicon.js';
 
 
@@ -119,7 +120,11 @@ function showConfirmModal(title, message) {
     const msgEl = document.getElementById('confirm-modal-message');
     const okBtn = document.getElementById('confirm-modal-ok');
     const cancelBtn = document.getElementById('confirm-modal-cancel');
-    if (!modal) { resolve(window.confirm(message)); return; }
+    if (!modal) {
+      console.error('Confirm dialog markup is missing from the popup');
+      resolve(false);
+      return;
+    }
 
     titleEl.textContent = title;
     msgEl.textContent = message;
@@ -222,7 +227,7 @@ async function loadWorkspaces() {
 
 function renderWorkspaces() {
   workspacesList.innerHTML = '';
-  workspaces.forEach((w, idx) => {
+  workspaces.forEach((w) => {
     const item = document.createElement('div');
     item.className = 'space-item' + ((w.id === activeWorkspace) ? ' active' : '');
     item.dataset.spaceId = w.id;
@@ -446,6 +451,7 @@ function setupEventListeners() {
   });
 
   // New workspace button
+  setupWorkspaceModal();
   newWorkspaceBtn.addEventListener('click', () => {
     showWorkspaceModal();
   });
@@ -627,7 +633,7 @@ async function saveCollection() {
     }));
 
     // Persist via dataService (IndexedDB + immediate Supabase sync)
-    const newCollection = await dataService.createCollection(name, spaceId, tabs);
+    await dataService.createCollection(name, spaceId, tabs);
 
     hideSaveModal();
 
@@ -646,7 +652,17 @@ async function openCollection(collectionId) {
     const collection = await dataService.getCollection(collectionId);
     if (!collection || !collection.tabs || collection.tabs.length === 0) return;
 
-    collection.tabs.forEach(tab => {
+    // Only http(s) URLs are opened, same rule as the background worker: a
+    // stored javascript:, data: or file: URL must never be navigated to.
+    const isSafe = (url) => {
+      try {
+        const proto = new URL(url).protocol;
+        return proto === 'http:' || proto === 'https:';
+      } catch (_) {
+        return false;
+      }
+    };
+    collection.tabs.filter(tab => isSafe(tab.url)).forEach(tab => {
       chrome.tabs.create({
         url: tab.url,
         active: false
@@ -765,7 +781,97 @@ function filterCollectionsByWorkspace(workspaceId) {
     });
 }
 
-// Show workspace modal
+// --- New workspace ----------------------------------------------------------
+
+const WORKSPACE_COLORS = [
+  { value: '#914CE6', name: 'Purple' },
+  { value: '#4F5BD5', name: 'Indigo' },
+  { value: '#3B82F6', name: 'Blue' },
+  { value: '#10B981', name: 'Green' },
+  { value: '#F59E0B', name: 'Amber' },
+  { value: '#EF4444', name: 'Red' },
+  { value: '#EC4899', name: 'Pink' },
+  { value: '#64748B', name: 'Slate' },
+];
+
+function setupWorkspaceModal() {
+  const form = document.getElementById('workspace-form');
+  const swatches = document.getElementById('workspace-swatches');
+  if (!form || !swatches) return;
+
+  WORKSPACE_COLORS.forEach((color, index) => {
+    const label = document.createElement('label');
+    label.className = 'swatch';
+    label.title = color.name;
+
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'workspace-color';
+    radio.value = color.value;
+    radio.checked = index === 0;
+    radio.setAttribute('aria-label', color.name);
+
+    const dot = document.createElement('span');
+    dot.className = 'swatch-dot';
+    dot.style.backgroundColor = color.value;
+
+    label.appendChild(radio);
+    label.appendChild(dot);
+    swatches.appendChild(label);
+  });
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    createWorkspaceFromModal();
+  });
+  document.getElementById('cancel-workspace').addEventListener('click', hideWorkspaceModal);
+}
+
 function showWorkspaceModal() {
-  showNotification('Create new workspace feature coming soon!', 'success');
+  const modal = document.getElementById('workspace-modal');
+  const nameInput = document.getElementById('workspace-name');
+  if (!modal || !nameInput) return;
+  clearFieldErrors(modal);
+  nameInput.value = '';
+  const first = modal.querySelector('input[name="workspace-color"]');
+  if (first) first.checked = true;
+  // The shared modal code focuses the name field and, on close, returns
+  // focus to the button that opened the form.
+  modal.classList.add('show');
+}
+
+function hideWorkspaceModal() {
+  document.getElementById('workspace-modal')?.classList.remove('show');
+}
+
+async function createWorkspaceFromModal() {
+  const modal = document.getElementById('workspace-modal');
+  const nameInput = document.getElementById('workspace-name');
+  const submit = document.getElementById('confirm-workspace');
+  const name = nameInput.value.trim();
+
+  if (!name) {
+    showFieldError(nameInput, 'Give the workspace a name.');
+    return;
+  }
+  if (workspaces.some((w) => (w.name || '').trim().toLowerCase() === name.toLowerCase())) {
+    showFieldError(nameInput, 'You already have a workspace with that name.');
+    return;
+  }
+
+  const color = modal.querySelector('input[name="workspace-color"]:checked')?.value || WORKSPACE_COLORS[0].value;
+  submit.disabled = true;
+  try {
+    const space = await dataService.createSpace(name, color, 'briefcase');
+    activeWorkspace = space.id;
+    hideWorkspaceModal();
+    await loadWorkspaces();
+    filterCollectionsByWorkspace(activeWorkspace);
+    showNotification(`Workspace "${name}" created`, 'success');
+  } catch (error) {
+    console.error('Failed to create workspace', error);
+    showNotification('Could not create the workspace. Please try again.', 'error');
+  } finally {
+    submit.disabled = false;
+  }
 }

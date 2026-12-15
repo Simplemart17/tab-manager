@@ -4,10 +4,14 @@ class IndexedDBService {
     this.dbName = 'TabManager';
     this.dbVersion = 1;
     this.db = null;
+    this._opening = null;
   }
 
   async init() {
-    return new Promise((resolve, reject) => {
+    if (this.db) return this.db;
+    if (this._opening) return this._opening;
+
+    this._opening = new Promise((resolve, reject) => {
       const request = indexedDB.open(this.dbName, this.dbVersion);
 
       request.onupgradeneeded = (event) => {
@@ -31,14 +35,40 @@ class IndexedDBService {
       };
 
       request.onsuccess = (event) => {
-        this.db = event.target.result;
-        resolve(this.db);
+        const db = event.target.result;
+        // The browser can close the connection underneath us (storage
+        // pressure, version change from another context). Forget the handle
+        // so the next call reopens instead of failing forever.
+        db.onclose = () => { if (this.db === db) this.db = null; };
+        db.onversionchange = () => {
+          db.close();
+          if (this.db === db) this.db = null;
+        };
+        this.db = db;
+        this._opening = null;
+        resolve(db);
       };
 
       request.onerror = (event) => {
-        reject(`Database error: ${event.target.error}`);
+        this._opening = null;
+        reject(new Error(`Database error: ${event.target.error}`));
       };
     });
+
+    return this._opening;
+  }
+
+  // Open a transaction, reopening the database once if the cached
+  // connection has gone away.
+  async _transaction(storeNames, mode) {
+    await this.init();
+    try {
+      return this.db.transaction(storeNames, mode);
+    } catch (error) {
+      this.db = null;
+      await this.init();
+      return this.db.transaction(storeNames, mode);
+    }
   }
 
   // Spaces CRUD operations
@@ -68,9 +98,8 @@ class IndexedDBService {
   }
 
   async getCollectionsBySpace(spaceId) {
-    if (!this.db) await this.init();
+    const transaction = await this._transaction(['collections'], 'readonly');
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction(['collections'], 'readonly');
       const store = transaction.objectStore('collections');
       const index = store.index('spaceId');
       const request = index.getAll(spaceId);
@@ -80,7 +109,7 @@ class IndexedDBService {
       };
 
       request.onerror = (event) => {
-        reject(`Error getting collections by space: ${event.target.error}`);
+        reject(new Error(`Error getting collections by space: ${event.target.error}`));
       };
     });
   }
@@ -110,7 +139,7 @@ class IndexedDBService {
         theme: 'dark',
         autoSaveEnabled: true
       };
-      await this.add('settings', defaultSettings);
+      await this.update('settings', defaultSettings);
       return defaultSettings;
     }
     return settings;
@@ -122,86 +151,141 @@ class IndexedDBService {
 
   // Generic CRUD operations
   async getAll(storeName) {
-    if (!this.db) await this.init();
+    const transaction = await this._transaction([storeName], 'readonly');
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction([storeName], 'readonly');
-      const store = transaction.objectStore(storeName);
-      const request = store.getAll();
-
-      request.onsuccess = () => {
-        resolve(request.result);
-      };
-
+      const request = transaction.objectStore(storeName).getAll();
+      request.onsuccess = () => resolve(request.result);
       request.onerror = (event) => {
-        reject(`Error getting all from ${storeName}: ${event.target.error}`);
+        reject(new Error(`Error getting all from ${storeName}: ${event.target.error}`));
       };
     });
   }
 
   async get(storeName, id) {
-    if (!this.db) await this.init();
+    const transaction = await this._transaction([storeName], 'readonly');
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction([storeName], 'readonly');
-      const store = transaction.objectStore(storeName);
-      const request = store.get(id);
-
-      request.onsuccess = () => {
-        resolve(request.result);
-      };
-
+      const request = transaction.objectStore(storeName).get(id);
+      request.onsuccess = () => resolve(request.result);
       request.onerror = (event) => {
-        reject(`Error getting from ${storeName}: ${event.target.error}`);
+        reject(new Error(`Error getting from ${storeName}: ${event.target.error}`));
       };
+    });
+  }
+
+  // Writes resolve when the transaction commits, not when the request
+  // succeeds, so a resolved promise means the data is actually stored.
+  async _write(storeName, label, run, result) {
+    const transaction = await this._transaction([storeName], 'readwrite');
+    return new Promise((resolve, reject) => {
+      const fail = (event) => {
+        const cause = transaction.error || (event && event.target && event.target.error);
+        reject(new Error(`Error ${label} ${storeName}: ${cause}`));
+      };
+      transaction.oncomplete = () => resolve(result);
+      transaction.onerror = fail;
+      transaction.onabort = fail;
+      run(transaction.objectStore(storeName));
     });
   }
 
   async add(storeName, item) {
-    if (!this.db) await this.init();
-    return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction([storeName], 'readwrite');
-      const store = transaction.objectStore(storeName);
-      const request = store.add(item);
-
-      request.onsuccess = () => {
-        resolve(item);
-      };
-
-      request.onerror = (event) => {
-        reject(`Error adding to ${storeName}: ${event.target.error}`);
-      };
-    });
+    return this._write(storeName, 'adding to', (store) => store.add(item), item);
   }
 
   async update(storeName, item) {
-    if (!this.db) await this.init();
-    return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction([storeName], 'readwrite');
-      const store = transaction.objectStore(storeName);
-      const request = store.put(item);
-
-      request.onsuccess = () => {
-        resolve(item);
-      };
-
-      request.onerror = (event) => {
-        reject(`Error updating in ${storeName}: ${event.target.error}`);
-      };
-    });
+    return this._write(storeName, 'updating in', (store) => store.put(item), item);
   }
 
   async delete(storeName, id) {
-    if (!this.db) await this.init();
-    return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction([storeName], 'readwrite');
-      const store = transaction.objectStore(storeName);
-      const request = store.delete(id);
+    return this._write(storeName, 'deleting from', (store) => store.delete(id), true);
+  }
 
-      request.onsuccess = () => {
-        resolve(true);
+  async clear(storeName) {
+    return this._write(storeName, 'clearing', (store) => store.clear(), true);
+  }
+
+  /**
+   * Atomic read-modify-write. Reads the records for `ids` and calls
+   * `fn(records)` inside one readwrite transaction (missing records are
+   * `undefined`). `fn` returns an array of records to store; falsy entries
+   * are skipped, and returning nothing writes nothing. Because the read and
+   * the write share a transaction, no other context (popup, new tab page,
+   * service worker) can slip a write in between them.
+   * Resolves with whatever `fn` returned once the transaction commits.
+   */
+  async mutate(storeName, ids, fn) {
+    const transaction = await this._transaction([storeName], 'readwrite');
+    return new Promise((resolve, reject) => {
+      const store = transaction.objectStore(storeName);
+      const current = new Array(ids.length);
+      let pending = ids.length;
+      let output;
+      let failure = null;
+
+      const apply = () => {
+        try {
+          output = fn(current);
+          (output || []).forEach((record) => {
+            if (record) store.put(record);
+          });
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
       };
 
-      request.onerror = (event) => {
-        reject(`Error deleting from ${storeName}: ${event.target.error}`);
+      transaction.oncomplete = () => resolve(output);
+      transaction.onerror = () => {
+        if (!failure) failure = transaction.error;
+      };
+      transaction.onabort = () => {
+        reject(failure || transaction.error || new Error(`Transaction on ${storeName} aborted`));
+      };
+
+      if (pending === 0) {
+        apply();
+        return;
+      }
+      ids.forEach((id, i) => {
+        const request = store.get(id);
+        request.onsuccess = () => {
+          current[i] = request.result;
+          pending -= 1;
+          if (pending === 0) apply();
+        };
+      });
+    });
+  }
+
+  /**
+   * Delete a record only if `predicate(record)` is true for it as it is
+   * right now. The check and the delete share one transaction.
+   * Resolves with whether the record was deleted.
+   */
+  async deleteIf(storeName, id, predicate) {
+    const transaction = await this._transaction([storeName], 'readwrite');
+    return new Promise((resolve, reject) => {
+      const store = transaction.objectStore(storeName);
+      let deleted = false;
+      let failure = null;
+      const request = store.get(id);
+      request.onsuccess = () => {
+        try {
+          if (request.result !== undefined && predicate(request.result)) {
+            store.delete(id);
+            deleted = true;
+          }
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+      transaction.oncomplete = () => resolve(deleted);
+      transaction.onerror = () => {
+        if (!failure) failure = transaction.error;
+      };
+      transaction.onabort = () => {
+        reject(failure || transaction.error || new Error(`Transaction on ${storeName} aborted`));
       };
     });
   }
@@ -218,7 +302,7 @@ class IndexedDBService {
 
     // Search in collection names
     results.collections = collections.filter(collection =>
-      collection.name.toLowerCase().includes(lowerQuery)
+      (collection.name || '').toLowerCase().includes(lowerQuery)
     );
 
     // Search in tabs
@@ -226,8 +310,8 @@ class IndexedDBService {
       if (!collection.tabs) return;
 
       const matchingTabs = collection.tabs.filter(tab =>
-        tab.title.toLowerCase().includes(lowerQuery) ||
-        tab.url.toLowerCase().includes(lowerQuery)
+        (tab.title || '').toLowerCase().includes(lowerQuery) ||
+        (tab.url || '').toLowerCase().includes(lowerQuery)
       );
 
       if (matchingTabs.length > 0) {

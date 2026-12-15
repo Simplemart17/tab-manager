@@ -43,12 +43,44 @@
           </svg>
         </button>
         <div class="user-profile" id="user-profile">
-          <button id="user-btn" class="user-btn" aria-haspopup="true" aria-expanded="false">
-            <div class="avatar" id="user-avatar">?</div>
+          <button id="user-btn" class="user-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">
+            <span class="avatar" id="user-avatar" aria-hidden="true">?</span>
             <span class="user-name" id="user-name">User</span>
+            <svg class="user-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
           </button>
-          <div class="user-dropdown" id="user-menu" role="menu">
-            <a href="#" id="logout-link" role="menuitem">Log out</a>
+          <div class="user-dropdown" id="user-menu" role="menu" aria-labelledby="user-btn">
+            <div class="user-dropdown-header">
+              <span class="avatar" id="user-menu-avatar" aria-hidden="true">?</span>
+              <div class="user-dropdown-identity">
+                <span class="user-dropdown-name" id="user-menu-name">User</span>
+                <span class="user-dropdown-email" id="user-menu-email"></span>
+              </div>
+            </div>
+            <div class="user-dropdown-divider" role="separator"></div>
+            <button type="button" class="user-dropdown-item" id="user-menu-settings" role="menuitem">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="21" x2="4" y2="14"></line>
+                <line x1="4" y1="10" x2="4" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12" y2="3"></line>
+                <line x1="20" y1="21" x2="20" y2="16"></line>
+                <line x1="20" y1="12" x2="20" y2="3"></line>
+                <line x1="1" y1="14" x2="7" y2="14"></line>
+                <line x1="9" y1="8" x2="15" y2="8"></line>
+                <line x1="17" y1="16" x2="23" y2="16"></line>
+              </svg>
+              <span>Settings</span>
+            </button>
+            <button type="button" class="user-dropdown-item danger" id="logout-link" role="menuitem">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+              <span>Log out</span>
+            </button>
           </div>
         </div>
       </div>
@@ -91,6 +123,21 @@
         <div class="collections-section">
           <div class="section-header">
             <h2>Collections</h2>
+            <div class="section-actions">
+              <button id="bulk-select-toggle" class="toolbar-btn" type="button" aria-pressed="false" title="Select several tabs to add to a collection or delete">
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 11 12 14 22 4"></polyline>
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                </svg>
+                <span>Select</span>
+              </button>
+              <button id="tabs-toggle-btn" class="toolbar-btn" type="button" aria-expanded="false" aria-controls="tabs-pane" title="Show the tabs open in your browser">
+                <span class="tabs-count">0</span>
+                <span class="tabs-toggle-text">Open tabs</span>
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tabs-toggle-icon" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+              </button>
             <button id="new-collection-btn" class="action-btn">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -98,22 +145,12 @@
               </svg>
               New Collection
             </button>
+            </div>
           </div>
 
           <div id="collections-list" class="collections-list">
             <!-- Collections will be added here dynamically -->
           </div>
-        </div>
-
-        <!-- Toggle button for tabs pane -->
-        <div class="tabs-toggle-container">
-          <button id="tabs-toggle-btn" class="tabs-toggle-btn">
-            <span class="tabs-count">0</span>
-            <span class="tabs-toggle-text">Open Tabs</span>
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tabs-toggle-icon">
-              <polyline points="9 18 15 12 9 6"></polyline>
-            </svg>
-          </button>
         </div>
       </main>
 
@@ -436,15 +473,29 @@
       </div>
     </div>
 
+    <!-- Confirmation dialog (see app/components/dialogs.js). Kept last so it
+         stacks above any modal that asks the question. -->
+    <div id="confirm-modal" class="modal">
+      <div class="modal-content confirm-modal-content">
+        <h3 id="confirm-modal-title">Are you sure?</h3>
+        <p id="confirm-modal-message" class="confirm-modal-message"></p>
+        <div class="modal-actions">
+          <button id="confirm-modal-cancel" class="button secondary" type="button">Cancel</button>
+          <button id="confirm-modal-ok" class="button primary" type="button">Confirm</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Bulk Operations Bar -->
     <div id="bulk-operations-bar" class="bulk-operations-bar" style="display: none;">
       <div class="bulk-ops-left">
-        <span id="bulk-selected-count">0 tabs selected</span>
-        <button id="bulk-deselect-all" class="button secondary small">Deselect All</button>
+        <span id="bulk-selected-count" role="status" aria-live="polite">Click tabs to select them</span>
+        <button id="bulk-deselect-all" class="button secondary small" type="button">Clear</button>
       </div>
       <div class="bulk-ops-right">
-        <button id="bulk-save-tabs" class="button primary small">Save Selected</button>
-        <button id="bulk-delete-tabs" class="button danger small">Delete Selected</button>
+        <button id="bulk-save-tabs" class="button primary small" type="button">Add to collection…</button>
+        <button id="bulk-delete-tabs" class="button danger small" type="button">Delete</button>
+        <button id="bulk-done" class="button secondary small" type="button">Done</button>
       </div>
     </div>
 

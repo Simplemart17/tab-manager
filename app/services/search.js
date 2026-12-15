@@ -83,21 +83,24 @@ class SearchService {
             case 'today':
               valid = tabDate.toDateString() === now.toDateString();
               break;
-            case 'week':
+            case 'week': {
               const weekAgo = new Date();
               weekAgo.setDate(now.getDate() - 7);
               valid = tabDate >= weekAgo;
               break;
-            case 'month':
+            }
+            case 'month': {
               const monthAgo = new Date();
               monthAgo.setMonth(now.getMonth() - 1);
               valid = tabDate >= monthAgo;
               break;
-            case 'year':
+            }
+            case 'year': {
               const yearAgo = new Date();
               yearAgo.setFullYear(now.getFullYear() - 1);
               valid = tabDate >= yearAgo;
               break;
+            }
             default:
               valid = true;
           }

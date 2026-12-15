@@ -38,10 +38,11 @@
         <h1 id="auth-title">Welcome back!</h1>
         <p class="sub" id="auth-sub">New to Simple Tab Plus? <a href="#" id="toggle-link">Sign up</a></p>
 
-        <button class="oauth-btn" id="google-btn" disabled title="Google sign-in coming soon">
-          CONTINUE WITH GOOGLE
-        </button>
-        <div class="divider"><span>OR</span></div>
+        <!-- Shown only when Google sign-in is configured (see README) -->
+        <div id="google-signin" hidden>
+          <button class="oauth-btn" id="google-btn" type="button">Continue with Google</button>
+          <div class="divider"><span>OR</span></div>
+        </div>
 
         <form id="auth-form">
           <label>Email

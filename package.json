@@ -1,7 +1,7 @@
 {
   "name": "tab-manager",
   "version": "1.0.0",
-  "description": "Advanced tab management with cloud sync and team collaboration",
+  "description": "SimpleTab Plus: a Chrome extension that saves browser tabs into collections and workspaces, with cloud sync",
   "main": "app/background.js",
   "scripts": {
     "build:bg": "esbuild app/background.js --bundle --format=esm --platform=browser --outfile=dist/background.js",
@@ -9,7 +9,8 @@
     "build:popup": "esbuild app/utils/popup.js --bundle --format=esm --platform=browser --outfile=dist/popup.js",
     "build": "npm run build:bg && npm run build:newtab && npm run build:popup",
     "package": "bash ./scripts/package-extension.sh",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "NODE_NO_WARNINGS=1 node --experimental-test-module-mocks --test test/",
+    "lint": "eslint app test --ext .js,.mjs"
   },
   "repository": {
     "type": "git",
@@ -22,7 +23,7 @@
     "tab-organizer",
     "team-collaboration"
   ],
-  "author": "Your Name",
+  "author": "Martins Aloba",
   "license": "MIT",
   "bugs": {
     "url": "https://github.com/Simplemart17/tab-manager/issues"
