@@ -6,18 +6,21 @@ import searchFilters from '../components/search-filters.js';
 
 import { showNotification } from './utils.js';
 import {
+  currentTabs,
   isSearchActive,
   spacesSortAscending,
+  setActiveWorkspace,
   setSpacesSortAscending,
-  setSelectedColorTheme,
 } from './state.js';
 
-import { checkAuthenticationWithRetry, startSessionMonitoring } from './auth.js';
-import { loadUserPreferences, saveSettings, showSettingsModal, hideSettingsModal } from './preferences.js';
+import { checkAuthentication, goToSignIn, startSessionMonitoring } from './auth.js';
+import { loadUserPreferences, saveSettings, showSettingsModal, cancelSettings, tryColorTheme } from './preferences.js';
+import { loadViewState, rememberSort } from './view-state.js';
+import { isWebUrl } from '../utils/domain.js';
+import { wireConfirm } from '../components/dialogs.js';
 import {
   loadSpaces,
   createWorkspace,
-  setActiveWorkspaceAndLoad,
   showWorkspaceModal,
   hideWorkspaceModal,
   hideRenameWorkspaceModal,
@@ -69,7 +72,6 @@ const settingsBtn = document.getElementById('settings-btn');
 const saveAllTabsBtn = document.getElementById('save-all-tabs-btn');
 const newCollectionBtn = document.getElementById('new-collection-btn');
 const newWorkspaceBtn = document.getElementById('new-workspace-btn');
-const workspacesList = document.getElementById('workspaces-list');
 const exportDataBtn = document.getElementById('export-data-btn');
 const importDataBtn = document.getElementById('import-data-btn');
 const importDataFile = document.getElementById('import-data-file');
@@ -140,7 +142,7 @@ const saveCollectionNoteBtn = document.getElementById('save-collection-note');
 // Set up event listeners for collection note modal if present
 if (collectionNoteModal) {
   cancelCollectionNoteBtn.addEventListener('click', hideCollectionNoteModal);
-  saveCollectionNoteBtn.addEventListener('click', saveCollectionNote);
+  wireConfirm(saveCollectionNoteBtn, saveCollectionNote);
 }
 
 // Set up event listeners
@@ -199,9 +201,9 @@ function setupEventListeners() {
 
   // Save all tabs button
   saveAllTabsBtn.addEventListener('click', () => {
-    chrome.tabs.query({}, (tabs) => {
-      showSaveModal(tabs);
-    });
+    const pages = currentTabs.filter((tab) => isWebUrl(tab.url));
+    if (pages.length === 0) showNotification('No web pages are open to save.', 'warning');
+    else showSaveModal(pages);
   });
 
   // New workspace button
@@ -215,33 +217,19 @@ function setupEventListeners() {
   });
 
   // Confirm save button
-  confirmSaveBtn.addEventListener('click', () => {
-    saveCollection();
-  });
+  wireConfirm(confirmSaveBtn, saveCollection);
 
   // Cancel settings button
   cancelSettingsBtn.addEventListener('click', () => {
-    hideSettingsModal();
+    cancelSettings();
   });
 
   // Save settings button
-  saveSettingsBtn.addEventListener('click', () => {
-    saveSettings();
-  });
+  wireConfirm(saveSettingsBtn, saveSettings);
 
   // Color theme buttons
   colorThemeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const colorTheme = btn.dataset.color;
-      setSelectedColorTheme(colorTheme);
-
-      // Update active state
-      colorThemeButtons.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-
-      // Apply color theme immediately
-      document.documentElement.setAttribute('data-color-theme', colorTheme);
-    });
+    btn.addEventListener('click', () => tryColorTheme(btn.dataset.color));
   });
 
   // Export data button
@@ -255,23 +243,12 @@ function setupEventListeners() {
   });
 
   // Import data file change
-  importDataFile.addEventListener('change', (e) => {
-    if (e.target.files.length > 0) {
-      const file = e.target.files[0];
-      const reader = new FileReader();
-
-      reader.onload = (event) => {
-        try {
-          const jsonData = event.target.result;
-          importData(jsonData);
-        } catch (error) {
-          console.error('Error reading file:', error);
-          showNotification('Could not read that file. Please try again.', 'error');
-        }
-      };
-
-      reader.readAsText(file);
-    }
+  importDataFile.addEventListener('change', async () => {
+    const [file] = importDataFile.files;
+    if (!file) return;
+    await importData(file);
+    // Otherwise picking the same file again would not count as a change.
+    importDataFile.value = '';
   });
 
   // Sidebar collapse/expand
@@ -285,6 +262,7 @@ function setupEventListeners() {
   if (sortSpacesBtn) {
     sortSpacesBtn.addEventListener('click', async () => {
       setSpacesSortAscending(!spacesSortAscending);
+      rememberSort(spacesSortAscending);
       // Reload and re-render spaces with new sort order
       await loadSpaces();
     });
@@ -306,54 +284,42 @@ function setupEventListeners() {
   });
 
   // Confirm workspace button
-  confirmWorkspaceBtn.addEventListener('click', () => {
-    createWorkspace();
-  });
+  wireConfirm(confirmWorkspaceBtn, createWorkspace);
 
   // Rename workspace modal buttons
   cancelRenameWorkspaceBtn.addEventListener('click', () => {
     hideRenameWorkspaceModal();
   });
 
-  confirmRenameWorkspaceBtn.addEventListener('click', () => {
-    renameWorkspace();
-  });
+  wireConfirm(confirmRenameWorkspaceBtn, renameWorkspace);
 
   // Delete workspace modal buttons
   cancelDeleteWorkspaceBtn.addEventListener('click', () => {
     hideDeleteWorkspaceModal();
   });
 
-  confirmDeleteWorkspaceBtn.addEventListener('click', () => {
-    deleteWorkspace();
-  });
+  wireConfirm(confirmDeleteWorkspaceBtn, deleteWorkspace);
 
   // Rename collection modal buttons
   cancelRenameCollectionBtn.addEventListener('click', () => {
     hideRenameCollectionModal();
   });
 
-  confirmRenameCollectionBtn.addEventListener('click', () => {
-    renameCollection();
-  });
+  wireConfirm(confirmRenameCollectionBtn, renameCollection);
 
   // Delete collection modal buttons
   cancelDeleteCollectionBtn.addEventListener('click', () => {
     hideDeleteCollectionModal();
   });
 
-  confirmDeleteCollectionBtn.addEventListener('click', () => {
-    deleteCollection();
-  });
+  wireConfirm(confirmDeleteCollectionBtn, deleteCollection);
 
   // Move tab modal buttons
   cancelMoveTabBtn.addEventListener('click', () => {
     hideMoveTabModal();
   });
 
-  confirmMoveTabBtn.addEventListener('click', () => {
-    moveTab();
-  });
+  wireConfirm(confirmMoveTabBtn, moveTab);
 
   // Update collections when space is selected in move tab modal
   moveTabSpaceSelect.addEventListener('change', async () => {
@@ -415,24 +381,7 @@ function setupEventListeners() {
     });
   }
 
-  if (confirmSmartGroupBtn) {
-    confirmSmartGroupBtn.addEventListener('click', () => {
-      saveSmartGroups();
-    });
-  }
-
-  // Setup workspace items click events
-  const workspaceItems = workspacesList.querySelectorAll('.sidebar-item');
-  workspaceItems.forEach((item) => {
-    item.addEventListener('click', () => {
-      // Remove active class from all items
-      workspaceItems.forEach((i) => i.classList.remove('active'));
-      // Add active class to clicked item
-      item.classList.add('active');
-      // Set active workspace and load collections
-      setActiveWorkspaceAndLoad(item.dataset.spaceId);
-    });
-  });
+  wireConfirm(confirmSmartGroupBtn, saveSmartGroups);
 
   // Setup drag and drop for collections list
   collectionsList.addEventListener('dragover', (e) => {
@@ -481,6 +430,14 @@ function syncTabs() {
 // drag would drop the card being dragged, so wait for the drag to finish.
 let refreshPending = false;
 
+async function refreshCollections() {
+  if (dragDropService.draggedItem) {
+    refreshPending = true;
+    return;
+  }
+  await loadCollections();
+}
+
 async function refreshFromStore() {
   if (dragDropService.draggedItem) {
     refreshPending = true;
@@ -501,6 +458,11 @@ document.addEventListener('dragend', () => {
 // Listen for messages from background script
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'refreshDataFromServer') {
+    if (request.signedOut) {
+      // Logged out in another tab or in the popup.
+      goToSignIn();
+      return;
+    }
     refreshFromStore();
 
     // Show notification if requested
@@ -522,54 +484,79 @@ document.addEventListener('newtab:spaces-refresh-needed', () => {
   loadSpaces();
 });
 
+// The badge next to the account menu. `checked` is false when the page opened
+// without being able to reach the server.
+function showConnection(checked = true) {
+  const offline = !checked || !navigator.onLine;
+  const existing = document.getElementById('offline-indicator');
+  if (!offline) {
+    existing?.remove();
+    return;
+  }
+  if (existing) return;
+  const badge = document.createElement('div');
+  badge.id = 'offline-indicator';
+  badge.className = 'offline-indicator';
+  badge.setAttribute('role', 'status');
+  badge.innerHTML = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <line x1="1" y1="1" x2="23" y2="23"></line>
+      <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
+      <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
+      <path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path>
+      <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
+      <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+      <line x1="12" y1="20" x2="12.01" y2="20"></line>
+    </svg>
+    <span>Offline</span>
+  `;
+  document.querySelector('.header-right').insertBefore(badge, document.getElementById('user-profile'));
+}
+
+// Ask the worker to sync. A sync that worked proves the server is reachable.
+function syncQuietly() {
+  chrome.runtime.sendMessage({ action: 'immediateSyncTabs' }, (response) => {
+    void chrome.runtime.lastError;
+    if (response?.success) showConnection();
+  });
+}
+
+// The page could not start: say so instead of showing one that does nothing.
+function showStartFailure() {
+  const overlay = document.getElementById('page-loading') || document.createElement('div');
+  overlay.id = 'page-loading';
+  overlay.className = 'page-loading failed';
+  overlay.setAttribute('role', 'alert');
+  const text = document.createElement('p');
+  text.textContent = 'Your tabs could not be loaded. They are still saved; reloading the page usually helps.';
+  const reload = document.createElement('button');
+  reload.type = 'button';
+  reload.className = 'button primary';
+  reload.textContent = 'Reload';
+  reload.addEventListener('click', () => window.location.reload());
+  overlay.replaceChildren(text, reload);
+  if (!overlay.isConnected) document.body.appendChild(overlay);
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
   try {
     // Install modal focus trap / Escape / focus-restore for all .modal elements.
     initModalA11y();
 
-    // Check authentication with retry logic
-    const sessionResult = await checkAuthenticationWithRetry();
+    // Reads only this browser's storage, so the right theme shows while the
+    // session is being checked.
+    await loadUserPreferences();
 
-    if (!sessionResult.authenticated) {
-      console.log('User not authenticated, redirecting to login');
-      window.location.href = chrome.runtime.getURL(
-        'app/pages/auth.html'
-      );
+    const { signedOut, user, offline } = await checkAuthentication();
+    if (signedOut) {
+      goToSignIn();
       return;
     }
-
-    if (sessionResult.offline) {
-      // Show offline indicator
-      const headerRight = document.querySelector('.header-right');
-      if (headerRight && !document.getElementById('offline-indicator')) {
-        const offlineBadge = document.createElement('div');
-        offlineBadge.id = 'offline-indicator';
-        offlineBadge.className = 'offline-indicator';
-        offlineBadge.innerHTML = `
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="1" y1="1" x2="23" y2="23"></line>
-            <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
-            <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
-            <path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path>
-            <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
-            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
-            <line x1="12" y1="20" x2="12.01" y2="20"></line>
-          </svg>
-          <span>Offline</span>
-        `;
-        // Insert before user profile
-        const userProfile = document.getElementById('user-profile');
-        headerRight.insertBefore(offlineBadge, userProfile);
-      }
-    } else {
-      // Remove offline indicator if online
-      const offlineBadge = document.getElementById('offline-indicator');
-      if (offlineBadge) offlineBadge.remove();
-    }
+    showConnection(!offline);
 
     // Header account menu
-    initUserMenu(sessionResult.user);
+    initUserMenu(user);
 
     // Add click event listener to document to close tabs pane when clicking outside
     document.addEventListener('click', (e) => {
@@ -580,22 +567,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
 
-    // Initialize data service
     await dataService.init();
 
-    // Load user preferences
-    await loadUserPreferences();
+    // Open the way the last new tab was left
+    const view = await loadViewState();
+    setActiveWorkspace(view.workspaceId);
+    setSpacesSortAscending(view.spacesAscending);
 
-    // Load spaces
+    searchFilters.init(searchFiltersContainer, () => searchTabsAndCollections(searchInput.value));
+    dragDropService.canReorderTabs = () => !isSearchActive;
+
     await loadSpaces();
-
-    // Load collections
     await loadCollections();
-
-    // Load open tabs
     loadOpenTabs();
-
-    // Setup event listeners
     setupEventListeners();
 
     // Dismiss page loading overlay now that core data is ready
@@ -607,28 +591,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Pick up changes made on other devices. The page shows local data
     // straight away and refreshes itself if the sync brings anything in.
-    if (!sessionResult.offline) {
-      chrome.runtime.sendMessage({ action: 'immediateSyncTabs' }, () => {
-        void chrome.runtime.lastError;
-      });
-    }
+    syncQuietly();
+    window.addEventListener('online', syncQuietly);
+    window.addEventListener('offline', () => showConnection());
 
     // From here on, changes made on other devices arrive as they happen.
     startLiveUpdates();
 
-    // Initialize search filters
-    await searchFilters.init(
-      searchFiltersContainer,
-      searchInput,
-      (searchData) => {
-        searchTabsAndCollections(searchData.query);
-      }
-    );
-
     // Listen for data changes from drag and drop operations
-    document.addEventListener('sim-data-change', async () => {
-      await loadCollections();
-    });
+    document.addEventListener('sim-data-change', refreshCollections);
 
     // Listen for tab moved events
     document.addEventListener('sim-tab-moved', (e) => {
@@ -636,6 +607,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       showNotification(
         `Tab moved from "${sourceCollection}" to "${targetCollection}"`
       );
+    });
+
+    // The theme was changed in the popup or in another new tab
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.userPreferences) loadUserPreferences();
     });
 
     // Listen for tab updates
@@ -659,7 +635,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     startSessionMonitoring();
   } catch (error) {
     console.error('Error initializing app:', error);
-    const pageLoadingEl = document.getElementById('page-loading');
-    if (pageLoadingEl) pageLoadingEl.remove();
+    showStartFailure();
   }
 });

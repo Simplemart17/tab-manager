@@ -22,8 +22,10 @@ mock.module('../app/services/supabaseClient.js', {
   },
 });
 
-const { requestSync, cancelSync, startRealtime, stopRealtime } = await import('../app/services/sync-service.js');
-const { default: dataService } = await import('../app/services/data.js');
+const {
+  requestSync, cancelSync, startRealtime, stopRealtime, isLocalDataBackedUp, clearLocalData,
+} = await import('../app/services/sync-service.js');
+const { default: dataService, ImportFormatError } = await import('../app/services/data.js');
 const { resolveDeleteTarget } = await import('../app/services/pending-deletes.js');
 const { savePage, quickSavesId, QUICK_SAVES_NAME } = await import('../app/services/quick-save.js');
 const { createRetryGate } = await import('../app/services/retry-gate.js');
@@ -58,6 +60,7 @@ async function seeded(tabCount = 3) {
 
 beforeEach(() => {
   cloud = new FakeCloud();
+  cloud.signedIn = () => Boolean(userId);
   userId = '00000000-0000-4000-8000-000000000001';
 });
 
@@ -554,7 +557,7 @@ test('settings changed locally are uploaded, not overwritten by the older cloud 
   assert.equal(b.storage.userPreferences.colorTheme, 'emerald');
 });
 
-test('browsing history is uploaded once, not on every sync', async () => {
+test('visited pages left over from an older version are never uploaded', async () => {
   const { a } = await seeded(1);
   a.storage.tabHistory = [
     { id: 1, url: 'https://a.example', title: 'A', timestamp: Date.now() - 2000 },
@@ -562,8 +565,7 @@ test('browsing history is uploaded once, not on every sync', async () => {
   ];
   await sync(a);
   await sync(a);
-  await sync(a);
-  assert.equal(cloud.rows('tab_history').length, 2);
+  assert.equal(cloud.rows('tab_history').length, 0);
 });
 
 // ---------------------------------------------------------------------------
@@ -1498,4 +1500,351 @@ test('the retry gate closes for longer after each failure and reopens on success
   assert.equal(gate.isOpen(), false);
   clock += 1;
   assert.equal(gate.isOpen(), true);
+});
+
+// --- Findings of the December 2026 review -----------------------------------
+
+const DAY = 24 * 60 * 60 * 1000;
+
+test('importing a backup of a collection whose delete is still waiting keeps it', async () => {
+  const { a, collectionId } = await seeded(3);
+  const b = new Device('B');
+  await sync(b);
+  const backup = await on(a, () => dataService.exportData());
+
+  await on(a, async () => {
+    await dataService.deleteCollection(collectionId);
+    await dataService.importData(backup);
+  });
+  for (let i = 0; i < 2; i++) assert.equal((await sync(a)).ok, true);
+  assert.equal((await sync(b)).ok, true);
+
+  assert.equal(a.collection(collectionId).tabs.length, 3);
+  assert.equal(b.collection(collectionId).tabs.length, 3);
+  assert.equal(cloud.tabsOf(collectionId).length, 3);
+});
+
+test('deleting a workspace with a never-uploaded "Quick saves" spares the one another device made', async () => {
+  const { a } = await seeded(1);
+  // Somewhere for a collection this device never saw to be moved to.
+  await on(a, () => dataService.createSpace('Other'));
+  await sync(a);
+  const b = new Device('B');
+  await sync(b);
+
+  const page = (n) => ({ url: `https://example.com/quick/${n}`, title: `Quick ${n}` });
+  const id = await quickSavesId(userId);
+  await on(b, async () => {
+    await savePage(dataService, page(1), null, userId);
+    await dataService.deleteSpace(b.collection(id).spaceId);
+  });
+  await on(a, () => savePage(dataService, page(2), null, userId));
+  await sync(a);
+
+  for (const target of [b, a, b]) await sync(target);
+  assert.deepEqual(urls(cloud.tabsOf(id)), [page(2).url]);
+  assert.deepEqual(urls(a.collection(id).tabs), [page(2).url]);
+});
+
+test('a failed read of the deleted markers stops the sync instead of undoing a delete', async () => {
+  const { a, collectionId } = await seeded(2);
+  const b = new Device('B');
+  await sync(b);
+
+  await on(a, () => dataService.deleteCollection(collectionId));
+  cloud.hook = async ({ table, op }) => {
+    if (table === 'deleted_items' && op === 'select') throw new Error('network down');
+  };
+  assert.equal((await sync(a)).ok, false);
+  assert.equal(cloud.rows('collections').length, 1, 'nothing was deleted without a marker');
+
+  cloud.hook = null;
+  assert.equal((await sync(a)).ok, true);
+  assert.equal((await sync(b)).ok, true);
+  assert.equal(b.collection(collectionId), undefined);
+});
+
+test('a restored collection survives a failed read of the deleted markers', async () => {
+  const { a, collectionId } = await seeded(2);
+  const snapshot = a.collection(collectionId);
+  await on(a, () => dataService.deleteCollection(collectionId));
+  await sync(a);
+  await on(a, () => dataService.restoreCollection(snapshot));
+
+  cloud.hook = async ({ table, op }) => {
+    if (table === 'deleted_items' && op === 'select') throw new Error('network down');
+  };
+  await sync(a);
+  cloud.hook = null;
+  for (let i = 0; i < 2; i++) assert.equal((await sync(a)).ok, true);
+
+  assert.equal(a.collection(collectionId).tabs.length, 2);
+  assert.equal(cloud.rows('deleted_items').length, 0);
+});
+
+test('losing the session during a first upload does not give the collection a new id', async () => {
+  const { a } = await seeded(1);
+  const id = await quickSavesId(userId);
+  const signedInAs = userId;
+  await on(a, () => savePage(dataService, { url: 'https://example.com/q', title: 'Q' }, null, userId));
+
+  cloud.hook = async ({ table, op }) => {
+    if (table === 'collections' && op === 'upsert') userId = null;
+  };
+  assert.equal((await sync(a)).ok, false);
+  assert.ok(a.collection(id), 'still stored under its own id');
+  assert.equal(a.collection(id).neverUploaded, true);
+
+  cloud.hook = null;
+  userId = signedInAs;
+  assert.equal((await sync(a)).ok, true);
+  assert.equal(a.collections().length, 2);
+  assert.deepEqual(urls(cloud.tabsOf(id)), ['https://example.com/q']);
+});
+
+for (const [how, hook] of [
+  ['is refused', 'refused'],
+  ['never reaches the server', 'dropped'],
+]) {
+  test(`a "Quick saves" deleted after its first upload ${how} spares the one another device made`, async () => {
+    const { a } = await seeded(1);
+    const b = new Device('B');
+    await sync(b);
+    const id = await quickSavesId(userId);
+    await on(b, () => savePage(dataService, { url: 'https://example.com/b', title: 'B' }, null, userId));
+
+    if (hook === 'dropped') {
+      cloud.hook = async ({ table, op }) => {
+        if (table === 'collections' && op === 'upsert') throw new Error('network down');
+      };
+      await sync(b);
+      cloud.hook = null;
+    } else {
+      // The workspace it belongs to vanishes just before the upload.
+      const workspaces = cloud.tables.workspaces;
+      cloud.hook = async ({ table, op }) => {
+        if (table === 'collections' && op === 'upsert') cloud.tables.workspaces = [];
+      };
+      await sync(b);
+      cloud.hook = null;
+      cloud.tables.workspaces = workspaces;
+    }
+
+    await on(a, () => savePage(dataService, { url: 'https://example.com/a', title: 'A' }, null, userId));
+    await sync(a);
+    await on(b, () => dataService.deleteCollection(id));
+    for (const target of [b, a]) assert.equal((await sync(target)).ok, true);
+
+    assert.deepEqual(urls(cloud.tabsOf(id)), ['https://example.com/a']);
+    assert.deepEqual(urls(a.collection(id).tabs), ['https://example.com/a']);
+  });
+}
+
+test('a collection deleted after an upload whose answer was lost is deleted in the cloud too', async () => {
+  const { a, spaceId } = await seeded(1);
+  const made = await on(a, () => dataService.createCollection('New', spaceId, [mkTab('https://example.com/n')]));
+  cloud.replyHook = async ({ table, op }) => {
+    if (table === 'collections' && op === 'upsert') throw new Error('connection reset');
+  };
+  await sync(a);
+  cloud.replyHook = null;
+  assert.ok(cloud.rows('collections').some((c) => c.id === made.id), 'the server had stored it');
+
+  await on(a, () => dataService.deleteCollection(made.id));
+  for (let i = 0; i < 2; i++) assert.equal((await sync(a)).ok, true);
+  assert.equal(cloud.rows('collections').some((c) => c.id === made.id), false);
+  assert.equal(a.collection(made.id), undefined);
+});
+
+test('undoing a delete with a copy from before the upload does not forget the upload', async () => {
+  const { a, spaceId } = await seeded(1);
+  const made = await on(a, () => dataService.createCollection('New', spaceId, [mkTab('https://example.com/n')]));
+  assert.equal(made.neverUploaded, true);
+  await sync(a);
+
+  await on(a, async () => {
+    await dataService.deleteCollection(made.id);
+    await dataService.restoreCollection(made);
+    await dataService.deleteCollection(made.id);
+  });
+  assert.equal((await sync(a)).ok, true);
+  assert.equal(a.collection(made.id), undefined);
+  assert.equal(cloud.rows('collections').some((c) => c.id === made.id), false);
+});
+
+test('a collection given a new id is never in neither place, and pages are told', async () => {
+  const { a, spaceId } = await seeded(1);
+  const made = await on(a, () => dataService.createCollection('Mine', spaceId, [mkTab('https://example.com/m')]));
+  cloud.rows('workspaces').push({ id: 'other-ws', user_id: 'someone-else', name: 'X' });
+  cloud.rows('collections').push({ id: made.id, user_id: 'someone-else', workspace_id: 'other-ws', name: 'Theirs' });
+
+  const replace = dbService.replace;
+  dbService.replace = async () => { throw new Error('storage full'); };
+  await sync(a);
+  dbService.replace = replace;
+  assert.ok(a.collection(made.id), 'a failed write leaves the original');
+
+  const result = await sync(a);
+  assert.ok(result.changed > 0);
+  assert.equal(a.collection(made.id), undefined);
+  const renamed = a.collections().find((c) => c.name === 'Mine');
+  assert.deepEqual(urls(cloud.tabsOf(renamed.id)), ['https://example.com/m']);
+});
+
+test('a delete that stopped after writing its marker is finished before the marker goes', async () => {
+  const { a, collectionId } = await seeded(3);
+  cloud.rows('deleted_items').push({
+    user_id: userId,
+    item_id: collectionId,
+    item_type: 'collection',
+    deleted_at: new Date(Date.now() - 100 * DAY).toISOString(),
+  });
+  for (let i = 0; i < 2; i++) assert.equal((await sync(a)).ok, true);
+  const b = new Device('B');
+  await sync(b);
+  assert.equal(b.collections().length, 0);
+  assert.equal(cloud.rows('tabs').length, 0);
+});
+
+test('a file with a mistake in it is refused before anything is stored', async () => {
+  const a = new Device('A');
+  const file = { spaces: [{ id: '1', name: 'Good' }, { id: '2' }], collections: [] };
+  await on(a, () => assert.rejects(dataService.importData(file), ImportFormatError));
+  await on(a, () => assert.rejects(dataService.importData({ hello: 1 }), ImportFormatError));
+  assert.equal(a.spaces().length, 0);
+});
+
+test('importing collections whose ids the cloud cannot store works, also twice', async () => {
+  cloud.strictIds = true;
+  const a = new Device('A');
+  const file = {
+    spaces: [{ id: 'space-1', name: 'Old' }],
+    collections: [{ id: 'collection-17', name: 'Links', spaceId: 'space-1', tabs: [{ url: 'https://example.com/1', title: '1' }] }],
+  };
+  await on(a, () => dataService.importData(file));
+  assert.equal((await sync(a)).ok, true);
+  await on(a, () => dataService.importData(file));
+  assert.equal((await sync(a)).ok, true);
+  assert.equal(a.collections().length, 1);
+  assert.equal(cloud.rows('collections').length, 1);
+  assert.equal(cloud.rows('tabs').length, 1);
+});
+
+test('a collection already stored under an id the cloud refuses gets a usable one', async () => {
+  const { a, spaceId } = await seeded(1);
+  cloud.strictIds = true;
+  a.putRaw('collections', {
+    id: 'collection-17', name: 'Links', spaceId, tabs: [mkTab('https://example.com/x')],
+    syncDirty: true, syncRev: 1, syncBase: [], createdAt: Date.now(), updatedAt: Date.now(),
+  });
+  assert.equal((await sync(a)).ok, true);
+  assert.equal(a.collection('collection-17'), undefined);
+  assert.equal(cloud.rows('collections').length, 2);
+});
+
+test('icons in an imported file are only kept when they come from the tab\'s own site', async () => {
+  const a = new Device('A');
+  const tab = (url, favicon) => ({ url, title: url, favicon });
+  await on(a, () => dataService.importData({
+    spaces: [{ id: 's', name: 'S' }],
+    collections: [{
+      id: 'c', name: 'C', spaceId: 's',
+      tabs: [
+        tab('https://docs.example.com/', 'https://static.example.com/i.png'),
+        tab('https://example.com/', 'https://tracker.test/p.gif'),
+        tab('https://example.com/2', 'data:image/png;base64,AA'),
+        tab('javascript:alert(1)', ''),
+      ],
+    }],
+  }));
+  assert.deepEqual(a.collections()[0].tabs.map((t) => t.favicon), [
+    'https://static.example.com/i.png', '', 'data:image/png;base64,AA',
+  ]);
+});
+
+test('without markers, a delete caught halfway does not empty the other device\'s copy', async () => {
+  cloud.deletedItems = false;
+  const { collectionId } = await seeded(3);
+  const b = new Device('B');
+  await sync(b);
+
+  cloud.tables.tabs = []; // the collection row is next
+  await sync(b);
+  assert.equal(b.collection(collectionId).tabs.length, 3);
+  cloud.tables.collections = [];
+  await sync(b);
+  assert.equal(b.collection(collectionId).tabs.length, 3);
+});
+
+test('removing every tab of a collection still reaches the other device', async () => {
+  const { a, collectionId } = await seeded(2);
+  const b = new Device('B');
+  await sync(b);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await on(a, () => dataService.updateCollection(collectionId, { tabs: [] }));
+  await sync(a);
+  await sync(b);
+  assert.equal(b.collection(collectionId).tabs.length, 0);
+});
+
+test('a change uploaded just after another device deleted the collection is kept', async () => {
+  const { a, collectionId } = await seeded(2);
+  const b = new Device('B');
+  await sync(b);
+  await on(b, () => dataService.updateCollection(collectionId, { name: 'Renamed' }));
+
+  // B has read the cloud; before it uploads, A's delete goes through.
+  cloud.hook = async ({ table, op }) => {
+    if (table !== 'collections' || op !== 'upsert') return;
+    cloud.hook = null;
+    cloud.tables.tabs = [];
+    cloud.tables.collections = [];
+    cloud.rows('deleted_items').push({
+      user_id: userId, item_id: collectionId, item_type: 'collection', deleted_at: new Date().toISOString(),
+    });
+  };
+  for (let i = 0; i < 2; i++) assert.equal((await sync(b)).ok, true);
+  assert.equal(b.collection(collectionId).name, 'Renamed');
+  assert.equal(cloud.tabsOf(collectionId).length, 2);
+  void a;
+});
+
+test('the profile keeps its original creation date', async () => {
+  const { a } = await seeded(1);
+  cloud.rows('profiles')[0].created_at = '2025-01-01T00:00:00.000Z';
+  await sync(a);
+  assert.equal(cloud.rows('profiles')[0].created_at, '2025-01-01T00:00:00.000Z');
+});
+
+test('local data may only be cleared when all of it is in the cloud', async () => {
+  const { a, collectionId } = await seeded(2);
+  assert.equal(await on(a, isLocalDataBackedUp), true);
+
+  await on(a, () => dataService.updateCollection(collectionId, { name: 'Changed' }));
+  assert.equal(await on(a, isLocalDataBackedUp), false, 'a change is waiting');
+  await sync(a);
+  cloud.rows('tabs').pop();
+  assert.equal(await on(a, isLocalDataBackedUp), false, 'a tab is missing from the cloud');
+});
+
+test('signing back in after the local copy was cleared brings back the same order', async () => {
+  const { a, spaceId, collectionId } = await seeded(1);
+  const second = await on(a, () => dataService.createCollection('Second', spaceId, []));
+  await on(a, () => dataService.setCollectionOrder([second.id, collectionId]));
+  await sync(a);
+
+  await on(a, clearLocalData);
+  assert.equal(a.collections().length, 0);
+  assert.equal((await sync(a)).ok, true);
+  assert.equal(a.collection(second.id).position, 0);
+  assert.equal(a.collection(collectionId).position, 1);
+});
+
+test('a sync without an answer from the server does not claim the user is signed out', async () => {
+  const a = new Device('A');
+  userId = null;
+  assert.equal((await sync(a)).reason, 'Not signed in');
+
+  cloud.storedSession = { user: { id: 'someone' } };
+  assert.equal((await sync(a)).reason, 'The server could not be reached');
 });

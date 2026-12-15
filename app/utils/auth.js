@@ -24,157 +24,97 @@ function watchSystemThemeChanges() {
   }
 }
 
+const byId = (id) => document.getElementById(id);
+
+// What the one form on this page asks for in each step.
+const MODES = {
+  signin: {
+    title: 'Welcome back!',
+    sub: 'New to Simple Tab Plus?',
+    link: ['Sign up', 'signup'],
+    fields: ['email', 'password'],
+    submit: "LET'S GO",
+    busy: 'Signing in…',
+  },
+  signup: {
+    title: 'Create your account',
+    sub: 'Already have an account?',
+    link: ['Sign in', 'signin'],
+    fields: ['email', 'password'],
+    submit: "LET'S GO",
+    busy: 'Creating account…',
+  },
+  forgot: {
+    title: 'Reset your password',
+    sub: 'Remembered it?',
+    link: ['Sign in', 'signin'],
+    fields: ['email'],
+    submit: 'Send code',
+    busy: 'Sending…',
+  },
+  reset: {
+    title: 'Choose a new password',
+    sub: 'No email?',
+    link: ['Send another code', 'forgot'],
+    fields: ['code', 'password'],
+    submit: 'Save password',
+    busy: 'Saving…',
+  },
+  // The code was accepted, but the new password was not.
+  newPassword: {
+    title: 'Choose a new password',
+    sub: 'Keep your old password?',
+    link: ['Continue to your tabs', 'app'],
+    fields: ['password'],
+    submit: 'Save password',
+    busy: 'Saving…',
+  },
+};
+
 let currentMode = 'signin';
 
-function getModeFromHash() {
-  const hash = (window.location.hash || '').toLowerCase();
-
-  // Explicit modes controlled by our own links
-  if (!hash || hash === '#' || hash === '#signin') return 'signin';
-  if (hash.startsWith('#signup')) return 'signup';
-
-  // For Supabase redirects like
-  //   #access_token=...&type=signup
-  // we still want the page in sign-in mode so users can log in
-  // after verifying their email.
-  return 'signin';
+function showInlineError(message) {
+  byId('auth-error').textContent = message;
 }
 
-function applyMode(mode) {
-  const title = document.getElementById('auth-title');
-  const sub = document.getElementById('auth-sub');
-  const pwd = document.getElementById('password');
-  const submit = document.getElementById('submit-btn');
-
-  currentMode = mode === 'signup' ? 'signup' : 'signin';
-
-  if (currentMode === 'signup') {
-    title.textContent = 'Create your account';
-    sub.innerHTML = 'Already have an account? <a href="#" id="toggle-link">Sign in</a>';
-    pwd.setAttribute('autocomplete', 'new-password');
-    submit.textContent = "LET'S GO";
-  } else {
-    title.textContent = 'Welcome back!';
-    sub.innerHTML = 'New to Simple Tab Plus? <a href="#" id="toggle-link">Sign up</a>';
-    pwd.setAttribute('autocomplete', 'current-password');
-    submit.textContent = "LET'S GO";
-  }
-
-  setupModeToggle();
+function showNotice(message) {
+  const notice = byId('auth-notice');
+  notice.textContent = message;
+  notice.hidden = !message;
 }
 
-function setupModeToggle() {
-  const toggleLink = document.getElementById('toggle-link');
-  if (!toggleLink) return;
+function applyMode(name) {
+  const mode = MODES[name];
+  currentMode = name;
+  byId('auth-title').textContent = mode.title;
+  byId('auth-sub').textContent = mode.sub;
+  byId('toggle-link').textContent = mode.link[0];
+  byId('submit-btn').textContent = mode.submit;
+  showInlineError('');
+  showNotice('');
 
-  toggleLink.addEventListener('click', (e) => {
-    e.preventDefault();
-    const nextMode = currentMode === 'signup' ? 'signin' : 'signup';
-    applyMode(nextMode);
-    clearAuthHashFromUrl();
-    const errEl = document.getElementById('auth-error');
-    if (errEl) errEl.textContent = '';
+  // A hidden field must not take part in the browser's form check.
+  document.querySelectorAll('[data-field]').forEach((label) => {
+    const used = mode.fields.includes(label.dataset.field);
+    label.hidden = !used;
+    label.querySelector('input').disabled = !used;
   });
+
+  const password = byId('password');
+  password.value = '';
+  password.setAttribute('autocomplete', name === 'signin' ? 'current-password' : 'new-password');
+  byId('password-label').textContent = name === 'reset' || name === 'newPassword' ? 'New password' : 'Password';
+  byId('forgot-row').hidden = name !== 'signin';
+  byId('google-signin').hidden = !googleClientId() || !['signin', 'signup'].includes(name);
 }
 
-function showNotification(message, type = 'success') {
-  try {
-    const existing = document.querySelector('.notification');
-    if (existing) {
-      existing.remove();
-    }
-
-    const container = document.createElement('div');
-    container.className = 'notification ' + type;
-    container.textContent = message;
-
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'notification-close';
-    closeBtn.setAttribute('aria-label', 'Close notification');
-    closeBtn.innerHTML = '&times;';
-
-    closeBtn.addEventListener('click', () => {
-      container.classList.add('hide');
-      setTimeout(() => container.remove(), 200);
-    });
-
-    container.appendChild(closeBtn);
-    document.body.appendChild(container);
-
-    setTimeout(() => {
-      if (!container.classList.contains('hide')) {
-        container.classList.add('hide');
-        setTimeout(() => container.remove(), 200);
-      }
-    }, 5000);
-  } catch (e) {
-    console.error('Failed to show notification', e);
+function goTo(name) {
+  if (name === 'app') {
+    redirectToApp();
+    return;
   }
-}
-
-function parseHashParams() {
-  const raw = window.location.hash || '';
-  if (!raw || raw === '#' || raw === '#signin' || raw === '#signup') return {};
-  const fragment = raw.startsWith('#') ? raw.slice(1) : raw;
-  const params = {};
-  fragment.split('&').forEach((part) => {
-    if (!part) return;
-    const [key, value] = part.split('=');
-    if (!key) return;
-    params[decodeURIComponent(key)] = value ? decodeURIComponent(value) : '';
-  });
-  return params;
-}
-
-function clearAuthHashFromUrl() {
-  if (!window.location.hash) return;
-  try {
-    const url = new URL(window.location.href);
-    url.hash = '';
-    window.history.replaceState(null, '', url.toString());
-  } catch (_) {
-    try {
-      window.location.hash = '';
-    } catch (_) {
-      // Ignore if we can't change the hash for some reason
-    }
-  }
-}
-
-function handleSupabaseRedirectToast() {
-  try {
-    const params = parseHashParams();
-    if (!params || Object.keys(params).length === 0) return;
-
-    // Successful signup email verification
-    if (params.access_token && params.type === 'signup') {
-      showNotification(
-        'Your email has been verified. You can now sign in with Simple Tab Plus.',
-        'success'
-      );
-      applyMode('signin');
-      clearAuthHashFromUrl();
-      return;
-    }
-
-    // Error case from Supabase (if provided)
-    if (params.error_description || params.error) {
-      const msg =
-        params.error_description || params.error ||
-        'Email verification failed. Please try again or request a new link.';
-      showNotification(msg, 'error');
-      applyMode('signin');
-      clearAuthHashFromUrl();
-    }
-  } catch (e) {
-    console.error('Failed to handle Supabase redirect params', e);
-  }
-}
-
-async function ensureAuthOrRedirect() {
-  return await new Promise((resolve) => {
-    chrome.runtime.sendMessage({ action: 'authGetSession' }, (resp) => resolve(resp));
-  });
+  applyMode(name);
+  document.querySelector('[data-field]:not([hidden]) input')?.focus();
 }
 
 function redirectToApp() {
@@ -210,7 +150,6 @@ async function requestGoogleIdToken(clientId) {
   const url = new URL('https://accounts.google.com/o/oauth2/auth');
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('response_type', 'id_token');
-  url.searchParams.set('access_type', 'offline');
   url.searchParams.set('redirect_uri', `https://${chrome.runtime.id}.chromiumapp.org`);
   url.searchParams.set('scope', (manifest.oauth2.scopes || ['openid', 'email', 'profile']).join(' '));
   url.searchParams.set('nonce', await sha256Hex(nonce));
@@ -223,21 +162,20 @@ async function requestGoogleIdToken(clientId) {
   return { token, nonce };
 }
 
-function setupGoogleSignIn(showInlineError, clearInlineError) {
-  const section = document.getElementById('google-signin');
-  const button = document.getElementById('google-btn');
+function setupGoogleSignIn() {
+  const button = byId('google-btn');
   const clientId = googleClientId();
-  if (!section || !button || !clientId) return;
-  section.hidden = false;
+  if (!clientId) return;
 
   button.addEventListener('click', async () => {
-    clearInlineError();
-    const label = button.textContent;
+    showInlineError('');
+    const labelEl = byId('google-btn-label');
+    const label = labelEl.textContent;
     button.disabled = true;
-    button.textContent = 'Waiting for Google…';
+    labelEl.textContent = 'Waiting for Google…';
     try {
       const { token, nonce } = await requestGoogleIdToken(clientId);
-      button.textContent = 'Signing in…';
+      labelEl.textContent = 'Signing in…';
       const resp = await chrome.runtime.sendMessage({ action: 'authGoogle', token, nonce });
       if (resp?.error) throw new Error(resp.error);
       redirectToApp();
@@ -247,108 +185,98 @@ function setupGoogleSignIn(showInlineError, clearInlineError) {
       const cancelled = /user did not approve|cancel|closed/i.test(error?.message || '');
       if (!cancelled) showInlineError('Could not sign in with Google. Please try again or use your email.');
       button.disabled = false;
-      button.textContent = label;
+      labelEl.textContent = label;
     }
   });
 }
 
+// --- The form -----------------------------------------------------------------
+
+async function send(message) {
+  try {
+    return (await chrome.runtime.sendMessage(message)) || { error: 'Something went wrong. Please try again.' };
+  } catch (error) {
+    console.error('Auth message failed:', error);
+    return { error: 'Something went wrong. Please try again.' };
+  }
+}
+
+async function submit() {
+  const email = byId('email').value.trim();
+  const password = byId('password').value;
+
+  if (currentMode === 'forgot') {
+    const resp = await send({ action: 'authRequestReset', email });
+    if (resp.error) return showInlineError(resp.error);
+    goTo('reset');
+    return showNotice(`If ${email} has an account, a code is on its way to that inbox. Enter it here with your new password.`);
+  }
+
+  if (currentMode === 'reset' || currentMode === 'newPassword') {
+    const resp = await send(
+      currentMode === 'reset'
+        ? { action: 'authResetPassword', email, code: byId('reset-code').value.replace(/\s/g, ''), password }
+        : { action: 'authSetPassword', password }
+    );
+    if (!resp.error) return redirectToApp();
+    if (resp.codeAccepted && currentMode === 'reset') goTo('newPassword');
+    return showInlineError(resp.error);
+  }
+
+  const resp = await send({ action: currentMode === 'signup' ? 'authRegister' : 'authLogin', email, password });
+  if (resp.error) return showInlineError(resp.error);
+  if (resp.needsConfirmation) {
+    goTo('signin');
+    return showNotice(`Check your inbox to confirm your account. We sent a link to ${email}. Open it, then sign in here.`);
+  }
+  return redirectToApp();
+}
+
 // Initialize
 window.addEventListener('DOMContentLoaded', async () => {
-  // Apply system theme based on device setting
   applySystemThemeToAuth();
   watchSystemThemeChanges();
 
-  // If already signed in, go to app immediately
-  const sessionResp = await ensureAuthOrRedirect();
-  if (sessionResp?.data?.session?.user) {
+  // If already signed in, go to the app immediately
+  const session = await send({ action: 'authGetSession' });
+  if (session?.data?.session?.user) {
     redirectToApp();
     return;
   }
 
-  // Setup mode UI (default to sign-in if no explicit mode)
-  const initialMode = getModeFromHash();
-  applyMode(initialMode);
+  applyMode(window.location.hash.toLowerCase().startsWith('#signup') ? 'signup' : 'signin');
+  // Keep the address bar tidy
+  if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
 
-  // Handle Supabase email verification callbacks (if present)
-  handleSupabaseRedirectToast();
+  byId('toggle-link').addEventListener('click', () => goTo(MODES[currentMode].link[1]));
+  byId('forgot-link').addEventListener('click', () => goTo('forgot'));
+  setupGoogleSignIn();
 
-  // Clean up simple mode hashes from the URL so the address bar stays tidy
-  if (window.location.hash === '#signin' || window.location.hash === '#signup') {
-    clearAuthHashFromUrl();
-  }
+  const passwordInput = byId('password');
+  const toggle = byId('toggle-password');
+  toggle.setAttribute('aria-pressed', 'false');
+  toggle.setAttribute('aria-controls', 'password');
+  toggle.addEventListener('click', () => {
+    const visible = passwordInput.type === 'password';
+    passwordInput.type = visible ? 'text' : 'password';
+    toggle.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+    toggle.setAttribute('aria-pressed', String(visible));
+  });
 
-  // Form handling
-  const form = document.getElementById('auth-form');
-  const emailEl = document.getElementById('email');
-  const pwdEl = document.getElementById('password');
-  const togglePwdBtn = document.getElementById('toggle-password');
-  const submitBtn = document.getElementById('submit-btn');
-  const errorEl = document.getElementById('auth-error');
-
-  function showInlineError(msg) {
-    if (errorEl) errorEl.textContent = msg;
-  }
-  function clearInlineError() {
-    if (errorEl) errorEl.textContent = '';
-  }
-
-  setupGoogleSignIn(showInlineError, clearInlineError);
-
-  if (togglePwdBtn && pwdEl) {
-    togglePwdBtn.setAttribute('aria-pressed', 'false');
-    togglePwdBtn.setAttribute('aria-controls', 'password');
-    togglePwdBtn.addEventListener('click', () => {
-      const showing = pwdEl.getAttribute('type') === 'text';
-      const nextVisible = !showing;
-      pwdEl.setAttribute('type', nextVisible ? 'text' : 'password');
-      togglePwdBtn.setAttribute('aria-label', nextVisible ? 'Hide password' : 'Show password');
-      togglePwdBtn.setAttribute('aria-pressed', nextVisible ? 'true' : 'false');
-    });
-  }
-
-  form.addEventListener('submit', (e) => {
+  const submitBtn = byId('submit-btn');
+  byId('auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    clearInlineError();
-    const email = emailEl.value.trim();
-    const password = pwdEl.value;
-    if (!email || !password) return;
-
-    const mode = currentMode;
-    const action = mode === 'signup' ? 'authRegister' : 'authLogin';
-
-    // Loading indicator on the button
-    const originalText = submitBtn.textContent;
+    if (submitBtn.disabled) return;
+    showInlineError('');
     submitBtn.classList.add('loading');
     submitBtn.disabled = true;
-    submitBtn.textContent = mode === 'signup' ? 'Creating account…' : 'Signing in…';
-
-    chrome.runtime.sendMessage({ action, email, password }, (resp) => {
+    submitBtn.textContent = MODES[currentMode].busy;
+    try {
+      await submit();
+    } finally {
       submitBtn.classList.remove('loading');
       submitBtn.disabled = false;
-      submitBtn.textContent = originalText;
-
-      if (chrome.runtime.lastError) {
-        console.error('Auth message failed:', chrome.runtime.lastError);
-        showInlineError('Something went wrong. Please try again.');
-        return;
-      }
-
-      if (resp?.error) {
-        showInlineError(resp.error);
-        return;
-      }
-
-      if (mode === 'signup') {
-        // New flow: sign users in immediately after successful signup
-        // The background script's authRegister handler has already called Supabase signUp.
-        // As long as email confirmations are disabled in Supabase, a session exists now.
-        redirectToApp();
-        return;
-      }
-
-      // Sign-in success: go straight into the app
-      redirectToApp();
-    });
+      submitBtn.textContent = MODES[currentMode].submit;
+    }
   });
 });
-

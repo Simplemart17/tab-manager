@@ -100,3 +100,27 @@ export function clearFieldErrors(container) {
   if (!container) return;
   container.querySelectorAll('.invalid').forEach((control) => clearFieldError(control));
 }
+
+/**
+ * Run a dialog's action when its confirm button is clicked, or Enter is
+ * pressed in one of its one-line fields. The button is disabled until the
+ * action is done, so a double click does not do it twice.
+ */
+export function wireConfirm(button, action) {
+  if (!button) return;
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await action();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  button.closest('.modal')?.addEventListener('keydown', (e) => {
+    // `isComposing`: Enter is also how an input method accepts a word.
+    if (e.key !== 'Enter' || e.isComposing || !e.target.matches('input[type="text"]')) return;
+    e.preventDefault();
+    button.click();
+  });
+}

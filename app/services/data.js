@@ -1,6 +1,8 @@
 // app/services/data.js
 import dbService from './db.js';
 import { generateUuid } from '../utils/uuid.js';
+import { isWebUrl, siteOf } from '../utils/domain.js';
+import { isUuid } from './sync-merge.js';
 import {
   addCollectionDelete,
   clearCollectionDelete,
@@ -8,28 +10,73 @@ import {
   getPendingDeletes,
 } from './pending-deletes.js';
 
-// Only http(s) URLs may be stored/imported so that later chrome.tabs.create
-// calls cannot be tricked into opening javascript:, data:, file:, chrome:, etc.
-function isSafeStoredUrl(url) {
-  if (typeof url !== 'string' || url.length === 0) return false;
+// An icon address from a file is requested every time its tab is shown, on
+// every device. Keep only images that are part of the file or that come from
+// the tab's own site; for anything else the page looks the icon up by site.
+function importedFavicon(favicon, url) {
+  if (typeof favicon !== 'string' || !favicon) return '';
+  if (favicon.startsWith('data:image/')) return favicon;
   try {
-    const proto = new URL(url).protocol;
-    return proto === 'http:' || proto === 'https:';
-  } catch (e) {
-    return false;
+    const icon = new URL(favicon);
+    const sameSite = siteOf(icon.hostname) === siteOf(new URL(url).hostname);
+    return icon.protocol === 'https:' && sameSite ? favicon : '';
+  } catch (_) {
+    return '';
   }
 }
 
-function sanitizeTabs(tabs) {
-  if (!Array.isArray(tabs)) return [];
-  return tabs.filter((t) => t && isSafeStoredUrl(t.url));
+// When a tab was saved is what the "Date added" filter looks at.
+function stamped(tabs) {
+  const now = Date.now();
+  return (tabs || []).map((t) => (t.addedAt ? t : { ...t, addedAt: now }));
 }
 
 // Imported tabs get new ids: an id copied from a file may already belong to a
 // different collection (or another account) in the cloud, where tab ids are
 // unique across all collections.
 function freshTabs(tabs) {
-  return sanitizeTabs(tabs).map((t) => ({ ...t, id: generateUuid() }));
+  // Only http(s) addresses may be stored, so that opening a saved tab can
+  // never open javascript:, data:, file: or chrome: pages.
+  const safe = (tabs || []).filter((t) => t && isWebUrl(t.url));
+  return stamped(safe.map((t) => ({ ...t, id: generateUuid(), favicon: importedFavicon(t.favicon, t.url) })));
+}
+
+/** Thrown for a file that cannot be imported, before anything is stored. */
+export class ImportFormatError extends Error {}
+
+// Check the whole file first: a mistake found halfway through would leave
+// part of it imported.
+function checkImport(data) {
+  const refuse = (message) => {
+    throw new ImportFormatError(message);
+  };
+  const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  const hasName = (value) => typeof value === 'string' && value.trim() !== '';
+
+  if (!isRecord(data)) refuse('This is not a SimpleTab Plus backup.');
+  if (Array.isArray(data.groups)) {
+    for (const group of data.groups) {
+      if (!isRecord(group)) refuse('One of the groups in the file is damaged.');
+      for (const list of Array.isArray(group.lists) ? group.lists : []) {
+        if (!isRecord(list)) refuse('One of the lists in the file is damaged.');
+        if (list.title != null && typeof list.title !== 'string') refuse('One of the lists has an invalid title.');
+      }
+      if (group.name != null && typeof group.name !== 'string') refuse('One of the groups has an invalid name.');
+    }
+    return;
+  }
+  if (!Array.isArray(data.spaces) || !Array.isArray(data.collections)) {
+    refuse('This is not a SimpleTab Plus backup.');
+  }
+  for (const space of data.spaces) {
+    if (!isRecord(space) || !hasName(space.name)) refuse('One of the workspaces in the file has no name.');
+  }
+  for (const collection of data.collections) {
+    if (!isRecord(collection)) refuse('One of the collections in the file is damaged.');
+    if (collection.tabs !== undefined && !Array.isArray(collection.tabs)) {
+      refuse('The tabs of one of the collections are damaged.');
+    }
+  }
 }
 
 // Sync bookkeeping kept on each space/collection record (see sync-service.js):
@@ -48,7 +95,7 @@ function touched(record) {
 }
 
 function withoutSyncFields(record) {
-  const { syncDirty, syncRev, syncBase, remoteId, importSourceId, neverUploaded, ...rest } = record;
+  const { syncDirty, syncRev, syncBase, remoteId, importSourceId, neverUploaded, uploadUnconfirmed, ...rest } = record;
   return rest;
 }
 
@@ -232,8 +279,7 @@ class DataService {
           current ? [touched({ ...current, spaceId: targetSpaceId })] : []
         );
       } else {
-        await addCollectionDelete(collection.id);
-        await dbService.deleteCollection(collection.id);
+        await this._removeCollection(collection.id);
       }
     }
 
@@ -300,7 +346,7 @@ class DataService {
       id: fixedId || generateUuid(),
       name,
       spaceId,
-      tabs,
+      tabs: stamped(tabs),
       note,
       createdAt: Date.now(),
       syncBase: [],
@@ -382,7 +428,14 @@ class DataService {
 
   async deleteCollection(id) {
     await this.init();
+    if (await this._removeCollection(id)) this.immediateDualSync();
+  }
 
+  /**
+   * Delete a collection here and, where needed, queue its delete in the
+   * cloud. Resolves with whether there is something to sync.
+   */
+  async _removeCollection(id) {
     // A collection that never left this device has nothing to delete in the
     // cloud. Queuing a delete for it anyway is not harmless: another device
     // may have created a collection with the same id on its own ("Quick
@@ -394,16 +447,15 @@ class DataService {
       id,
       (current) => Boolean(current) && current.neverUploaded === true
     );
-    if (localOnly) return undefined;
+    if (localOnly) return false;
 
     // Remember the delete first: until the cloud copy is gone, a pull must
     // not bring this collection back.
-    await addCollectionDelete(id);
-    const result = await dbService.deleteCollection(id);
-
-    this.immediateDualSync();
-
-    return result;
+    const current = await dbService.getCollection(id);
+    const unconfirmed = current?.uploadUnconfirmed === true;
+    await addCollectionDelete(id, unconfirmed ? (current.tabs || []).map((t) => t.id) : null);
+    await dbService.deleteCollection(id);
+    return true;
   }
 
   /**
@@ -412,11 +464,20 @@ class DataService {
    */
   async restoreCollection(snapshot) {
     await this.init();
+    const pending = await getPendingDeletes();
+    const wasQueued = pending.collections.includes(snapshot.id);
+    const wasUnconfirmed = Boolean(pending.unconfirmed[snapshot.id]);
     // The entry goes first: while it is listed, a sync treats the collection
     // as deleted.
     await clearCollectionDelete(snapshot.id);
+
+    // The snapshot may be older than the upload of this collection. That a
+    // cloud delete was queued says the cloud had (or may have had) it.
+    const { neverUploaded, uploadUnconfirmed, ...fields } = snapshot;
     const toInsert = touched({
-      ...snapshot,
+      ...fields,
+      ...(neverUploaded && !wasQueued ? { neverUploaded } : {}),
+      ...(wasUnconfirmed ? { uploadUnconfirmed: true } : {}),
       tabs: Array.isArray(snapshot.tabs) ? [...snapshot.tabs] : [],
       // The cloud delete may have run, fully or halfway (tabs gone, row
       // still there). Claim to know nothing about the cloud copy, so the
@@ -444,7 +505,7 @@ class DataService {
   /** Append already-formatted tab records (`{ id, url, title, favicon }`). */
   async addTabsToCollection(collectionId, tabs) {
     return this._changeCollection(collectionId, (collection) => ({
-      tabs: [...(collection.tabs || []), ...tabs],
+      tabs: [...(collection.tabs || []), ...stamped(tabs)],
     }));
   }
 
@@ -557,6 +618,7 @@ class DataService {
   }
 
   async importData(data) {
+    checkImport(data);
     await this.init();
 
     // Get existing data for duplicate detection
@@ -607,6 +669,7 @@ class DataService {
           // Create new space with default icon if not provided
           const spaceToAdd = touched({
             ...withoutSyncFields(space),
+            id: isUuid(space.id) ? space.id : generateUuid(),
             icon: space.icon || 'briefcase'
           });
           await dbService.addSpace(spaceToAdd);
@@ -624,7 +687,7 @@ class DataService {
       let collectionsAdded = 0;
       let tabsAdded = 0;
       for (const collection of data.collections) {
-        const existingCollection = existingCollectionsById[collection.id];
+        const existingCollection = collection.id ? existingCollectionsById[collection.id] : undefined;
 
         // Handle space ID mapping for old export formats
         let collectionSpaceId = collection.spaceId;
@@ -638,13 +701,11 @@ class DataService {
           const importedSpace = data.spaces.find(s => s.id === collection.spaceId);
           if (importedSpace && existingSpacesByName[importedSpace.name.toLowerCase()]) {
             collectionSpaceId = existingSpacesByName[importedSpace.name.toLowerCase()].id;
-          } else if (existingSpaces.length > 0) {
-            // Use first existing space as fallback
-            collectionSpaceId = existingSpaces[0].id;
           } else {
-            // Skip this collection if no space is available
-            console.warn(`Skipping collection ${collection.id}: no valid space found`);
-            continue;
+            // Not filed under a workspace we know: use the first one.
+            const fallback = existingSpaces[0] || Object.values(existingSpacesById)[0] || (await this.ensureDefaultSpace());
+            existingSpacesById[fallback.id] = fallback;
+            collectionSpaceId = fallback.id;
           }
         }
 
@@ -671,16 +732,23 @@ class DataService {
           // for that). `importSourceId` remembers the file's id: if that id
           // turns out to belong to another account, the sync gives the
           // collection a new one, and a second import of the same file
-          // still finds it.
+          // still finds it. An id the cloud cannot store is replaced now.
           const safeTabs = freshTabs(collection.tabs);
+          const keepsId = isUuid(collection.id);
           const collectionToAdd = touched({
             ...withoutSyncFields(collection),
-            importSourceId: collection.id,
+            id: keepsId ? collection.id : generateUuid(),
+            name: String(collection.name || '').trim() || 'Untitled',
+            ...(collection.id ? { importSourceId: collection.id } : {}),
+            ...(keepsId ? {} : { syncBase: [], neverUploaded: true }),
             tabs: safeTabs,
             spaceId: collectionSpaceId
           });
+          // Deleted here a moment ago, and now wanted back: the delete that
+          // is still waiting for the cloud must not take the import with it.
+          if (keepsId) await clearCollectionDelete(collection.id);
           await dbService.addCollection(collectionToAdd);
-          existingCollectionsById[collection.id] = collectionToAdd;
+          if (collection.id) existingCollectionsById[collection.id] = collectionToAdd;
           collectionsAdded++;
           tabsAdded += safeTabs.length;
         }
@@ -772,14 +840,14 @@ class DataService {
 
         // Format tabs from cards (filter out invalid/unsafe URLs)
         const tabs = list.cards
-          .filter(card => card && isSafeStoredUrl(card.url))
+          .filter(card => card && isWebUrl(card.url))
           .map(card => ({
             id: generateUuid(),
             url: card.url,
             title: card.title || card.url,
-            favicon: card.favicon || '',
+            favicon: importedFavicon(card.favicon, card.url),
             description: card.description || '',
-            createdAt: Date.now()
+            addedAt: Date.now()
           }));
 
         // Create a unique collection ID
@@ -787,7 +855,7 @@ class DataService {
 
         // Check if a collection with similar name exists in this space
         const existingCollectionInSpace = Object.values(existingCollectionsById).find(
-          c => c.spaceId === spaceId && c.name.toLowerCase() === list.title.toLowerCase()
+          c => c.spaceId === spaceId && (c.name || '').toLowerCase() === list.title.toLowerCase()
         );
 
         if (existingCollectionInSpace) {
@@ -812,7 +880,8 @@ class DataService {
             tabs,
             spaceId,
             createdAt: Date.now(),
-            syncBase: []
+            syncBase: [],
+            neverUploaded: true
           });
 
           await dbService.addCollection(collection);

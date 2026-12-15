@@ -5,8 +5,11 @@
 // legacy sites — loading those directly triggers a CSP violation and shows an
 // ugly broken-image. Route every untrusted URL through this helper, which:
 //   - passes `https:`, `data:`, and extension-bundled paths through unchanged
-//   - converts `http://host/...` to `https://www.google.com/s2/favicons?...`
+//   - converts `http://host/...` to `https://www.google.com/s2/favicons?...`,
+//     except for hosts on a private network, which get the default icon
 //   - returns the bundled default icon for anything unparsable
+
+import { isPrivateHost } from './domain.js';
 
 let cachedDefaultIcon = null;
 
@@ -38,7 +41,7 @@ export function safeFaviconSrc(url) {
 
   if (parsed.protocol === 'https:') return url;
 
-  if (parsed.protocol === 'http:' && parsed.hostname) {
+  if (parsed.protocol === 'http:' && !isPrivateHost(parsed.hostname)) {
     return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=32`;
   }
 

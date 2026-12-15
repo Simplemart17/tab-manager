@@ -2,6 +2,7 @@
 
 import { showNotification, getDefaultIconPath } from './utils.js';
 import { safeFaviconSrc } from '../utils/favicon.js';
+import { withoutNewTabs } from '../utils/open-tabs.js';
 import {
   currentTabs,
   bulkSelectedTabs,
@@ -13,8 +14,7 @@ import {
 // Load open tabs
 export function loadOpenTabs() {
   chrome.tabs.query({}, (tabs) => {
-    // Filter out the current tab (new tab page)
-    setCurrentTabs(tabs.filter((tab) => !tab.url.includes('chrome://newtab')));
+    setCurrentTabs(withoutNewTabs(tabs));
     renderOpenTabs();
 
     // If there are tabs, show the tabs pane toggle button
@@ -106,6 +106,7 @@ export function createTabCard(tab) {
     chrome.tabs.discard(tab.id, () => {
       if (chrome.runtime.lastError) {
         console.error(chrome.runtime.lastError);
+        showNotification('That tab could not be suspended.', 'error');
         return;
       }
       // Update UI
@@ -286,7 +287,7 @@ export function updateBulkOperationsBar() {
 export function deselectAllTabs() {
   bulkSelectedTabs.clear();
   document
-    .querySelectorAll('.collection-tab-card.selected, .tab-card.selected')
+    .querySelectorAll('.collection-tab-card.selected')
     .forEach((el) => {
       el.classList.remove('selected');
       el.setAttribute('aria-pressed', 'false');

@@ -1,6 +1,6 @@
 {
   "name": "tab-manager",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "SimpleTab Plus: a Chrome extension that saves browser tabs into collections and workspaces, with cloud sync",
   "main": "app/background.js",
   "scripts": {

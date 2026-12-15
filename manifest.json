@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "SimpleTab Plus",
-  "version": "1.0.7",
-  "description": "Transform Your Browser Experience. Stop drowning in browser tab and start organizing like a pro.",
+  "version": "1.1.0",
+  "minimum_chrome_version": "123",
+  "description": "Transform Your Browser Experience. Stop drowning in browser tabs and start organizing like a pro.",
   "icons": {
     "16": "app/assets/icons/icon16.png",
     "48": "app/assets/icons/icon48.png",
@@ -17,12 +18,11 @@
       "128": "app/assets/icons/icon128.png"
     }
   },
-  "permissions": [
-    "tabs",
-    "storage",
-    "contextMenus",
-    "alarms"
-  ],
+  "permissions": ["tabs", "storage", "contextMenus", "alarms", "identity"],
+  "oauth2": {
+    "client_id": "1098285346443-tdpg0rufpndoug05hk4j7mhjnjfm81ui.apps.googleusercontent.com",
+    "scopes": ["openid", "email", "profile"]
+  },
   "background": {
     "service_worker": "dist/background.js",
     "type": "module"
@@ -47,10 +47,6 @@
     }
   },
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; script-src-elem 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; object-src 'self'; connect-src 'self' https://anoylxzjeatvusegpzmy.supabase.co wss://anoylxzjeatvusegpzmy.supabase.co; img-src 'self' data: https://*; font-src 'self' data:;"
-  },
-  "web_accessible_resources": [{
-    "resources": ["assets/*", "app/assets/*"],
-    "matches": ["<all_urls>"]
-  }]
+    "extension_pages": "default-src 'self'; script-src 'self'; script-src-elem 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; object-src 'self'; connect-src 'self' https://anoylxzjeatvusegpzmy.supabase.co wss://anoylxzjeatvusegpzmy.supabase.co; img-src 'self' data: https://*; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none';"
+  }
 }

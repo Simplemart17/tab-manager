@@ -6,22 +6,13 @@
  * tested without a browser.
  */
 import { uuidFromName } from '../utils/uuid.js';
+import { isWebUrl } from '../utils/domain.js';
 
 export const QUICK_SAVES_NAME = 'Quick saves';
 
 // The right-click menu lists this many collections; the rest are reachable
 // from the new tab page.
 export const MENU_COLLECTION_LIMIT = 20;
-
-/** Only web pages can be saved (not chrome://, file:, javascript: …). */
-export function isSaveableUrl(url) {
-  try {
-    const { protocol } = new URL(url);
-    return protocol === 'http:' || protocol === 'https:';
-  } catch (_) {
-    return false;
-  }
-}
 
 function sameName(a, b) {
   return (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
@@ -92,7 +83,7 @@ export async function findOrCreateQuickSaves(data, ownerId = null) {
  *   'unsupported' not a web page
  */
 export async function savePage(data, page, collectionId = null, ownerId = null) {
-  if (!page || !isSaveableUrl(page.url)) return { status: 'unsupported' };
+  if (!page || !isWebUrl(page.url)) return { status: 'unsupported' };
 
   let collection = collectionId ? await data.getCollection(collectionId) : null;
   if (!collection) collection = await findOrCreateQuickSaves(data, ownerId);

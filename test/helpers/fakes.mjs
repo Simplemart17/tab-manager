@@ -37,6 +37,13 @@ export class FakeCloud {
     this.tables = {};
     for (const name of Object.keys(PRIMARY_KEY)) this.tables[name] = [];
     this.hook = null; // async ({ table, op }) => void; may throw
+    // Runs after the server did its work; throwing loses the reply.
+    this.replyHook = null;
+    // Whether the request carries a session. Without one, row-level security
+    // shows no rows, changes none, and refuses new ones.
+    this.signedIn = () => true;
+    // true: ids must be UUIDs, as in a `uuid` column.
+    this.strictIds = false;
     this.log = [];
     this.channels = []; // open realtime channels
   }
@@ -53,6 +60,8 @@ export class FakeCloud {
 
   client() {
     return {
+      // Kept on the device, so it is known without reaching the server.
+      auth: { getSession: async () => ({ data: { session: this.storedSession ?? null } }) },
       from: (table) => new Query(this, table),
       channel: (name) => {
         const channel = new FakeChannel(name);
@@ -141,6 +150,12 @@ class Query {
   }
 
   async run() {
+    const answer = await this.execute();
+    if (this.cloud.replyHook) await this.cloud.replyHook({ table: this.table, op: this.op });
+    return answer;
+  }
+
+  async execute() {
     const { cloud, table } = this;
     cloud.log.push(`${this.op}:${table}`);
     if (cloud.hook) await cloud.hook({ table, op: this.op });
@@ -160,8 +175,15 @@ class Query {
         message,
         ...(message.includes('foreign key') ? { code: '23503' } : {}),
         ...(message.includes('row-level security') ? { code: '42501' } : {}),
+        ...(message.includes('invalid input syntax') ? { code: '22P02' } : {}),
       },
     });
+
+    if (!cloud.signedIn()) {
+      return this.op === 'insert' || this.op === 'upsert'
+        ? fail('new row violates row-level security policy')
+        : this.finish([]);
+    }
 
     if (this.op === 'select') {
       let out = rows.filter(match);
@@ -188,6 +210,9 @@ class Query {
           return fail('ON CONFLICT DO UPDATE command cannot affect row a second time');
         }
         seen.add(keyOf(row));
+        if (cloud.strictIds && PRIMARY_KEY[table] === 'id' && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)) {
+          return fail(`invalid input syntax for type uuid: "${row.id}"`);
+        }
         if (table === 'tabs' && !cloud.tables.collections.some((c) => c.id === row.collection_id)) {
           return fail('insert or update on table "tabs" violates foreign key constraint');
         }
@@ -314,6 +339,15 @@ export function createDbService(getDevice) {
       if (!target.has(id) || !predicate(clone(target.get(id)))) return false;
       target.delete(id);
       return true;
+    },
+    async replace(name, id, fn) {
+      const target = store(name);
+      const replacement = (target.has(id) && fn(clone(target.get(id)))) || null;
+      if (replacement) {
+        target.delete(id);
+        target.set(replacement.id, clone(replacement));
+      }
+      return replacement;
     },
     getSpaces() { return db.getAll('spaces'); },
     getSpace(id) { return db.get('spaces', id); },

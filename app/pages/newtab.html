@@ -6,6 +6,7 @@
   <title>New Tab</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
   <link rel="stylesheet" href="../styles/newtab.css">
+  <script src="../utils/theme-boot.js"></script>
 </head>
 <body>
   <div id="page-loading" class="page-loading"><div class="spinner"></div></div>
@@ -204,9 +205,9 @@
         </div>
 
         <div id="new-collection-form">
-          <input type="text" id="collection-name" placeholder="Collection Name">
+          <input type="text" id="collection-name" placeholder="Collection Name" aria-label="Collection name">
           <div class="setting-item">
-            <select id="collection-space">
+            <select id="collection-space" aria-label="Workspace">
             </select>
           </div>
         </div>
@@ -277,56 +278,56 @@
           <div class="setting-item">
             <label>Color Theme</label>
             <div class="color-theme-grid">
-              <button class="color-theme-btn" data-color="purple" title="Purple & Teal">
+              <button type="button" class="color-theme-btn" data-color="purple" title="Purple & Teal">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #914ce6;"></div>
                   <div class="color-swatch" style="background-color: #4ecdc4;"></div>
                 </div>
                 <span>Purple</span>
               </button>
-              <button class="color-theme-btn" data-color="blue" title="Blue & Cyan">
+              <button type="button" class="color-theme-btn" data-color="blue" title="Blue & Cyan">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #3b82f6;"></div>
                   <div class="color-swatch" style="background-color: #06b6d4;"></div>
                 </div>
                 <span>Blue</span>
               </button>
-              <button class="color-theme-btn" data-color="emerald" title="Emerald & Teal">
+              <button type="button" class="color-theme-btn" data-color="emerald" title="Emerald & Teal">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #10b981;"></div>
                   <div class="color-swatch" style="background-color: #14b8a6;"></div>
                 </div>
                 <span>Emerald</span>
               </button>
-              <button class="color-theme-btn" data-color="rose" title="Rose & Pink">
+              <button type="button" class="color-theme-btn" data-color="rose" title="Rose & Pink">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #e11d48;"></div>
                   <div class="color-swatch" style="background-color: #ec4899;"></div>
                 </div>
                 <span>Rose</span>
               </button>
-              <button class="color-theme-btn" data-color="amber" title="Amber & Orange">
+              <button type="button" class="color-theme-btn" data-color="amber" title="Amber & Orange">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #d97706;"></div>
                   <div class="color-swatch" style="background-color: #f97316;"></div>
                 </div>
                 <span>Amber</span>
               </button>
-              <button class="color-theme-btn" data-color="indigo" title="Indigo & Violet">
+              <button type="button" class="color-theme-btn" data-color="indigo" title="Indigo & Violet">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #4f46e5;"></div>
                   <div class="color-swatch" style="background-color: #8b5cf6;"></div>
                 </div>
                 <span>Indigo</span>
               </button>
-              <button class="color-theme-btn" data-color="slate" title="Slate & Gray">
+              <button type="button" class="color-theme-btn" data-color="slate" title="Slate & Gray">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #475569;"></div>
                   <div class="color-swatch" style="background-color: #64748b;"></div>
                 </div>
                 <span>Slate</span>
               </button>
-              <button class="color-theme-btn" data-color="cyan" title="Cyan & Teal">
+              <button type="button" class="color-theme-btn" data-color="cyan" title="Cyan & Teal">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #0891b2;"></div>
                   <div class="color-swatch" style="background-color: #06b6d4;"></div>
@@ -357,8 +358,9 @@
     <div id="workspace-modal" class="modal">
       <div class="modal-content">
         <h3>Create Workspace</h3>
-        <input type="text" id="workspace-name" placeholder="Workspace Name">
+        <input type="text" id="workspace-name" placeholder="Workspace Name" aria-label="Workspace name" maxlength="60">
         <div class="color-picker">
+          <label for="workspace-color">Color</label>
           <input type="color" id="workspace-color" value="#4f5bd5">
         </div>
         <div class="icon-picker">
@@ -376,8 +378,8 @@
     <!-- Rename Workspace Modal -->
     <div id="rename-workspace-modal" class="modal">
       <div class="modal-content">
-        <h3>Rename Workspace</h3>
-        <input type="text" id="rename-workspace-name" placeholder="Workspace Name">
+        <h3>Edit Workspace</h3>
+        <input type="text" id="rename-workspace-name" placeholder="Workspace Name" aria-label="Workspace name" maxlength="60">
         <div class="color-picker">
           <label for="rename-workspace-color">Color</label>
           <input type="color" id="rename-workspace-color" value="#4f5bd5">
@@ -417,7 +419,7 @@
     <div id="rename-collection-modal" class="modal">
       <div class="modal-content">
         <h3>Rename Collection</h3>
-        <input type="text" id="rename-collection-name" placeholder="Collection Name">
+        <input type="text" id="rename-collection-name" placeholder="Collection Name" aria-label="Collection name">
         <div class="modal-actions">
           <button id="cancel-rename-collection" class="button secondary">Cancel</button>
           <button id="confirm-rename-collection" class="button primary">Save</button>

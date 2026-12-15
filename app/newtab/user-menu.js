@@ -1,6 +1,8 @@
 // Account menu in the page header: identity, settings shortcut, log out.
 
 import { showSettingsModal } from './preferences.js';
+import { goToSignIn } from './auth.js';
+import { showNotification } from './utils.js';
 
 function displayNameFor(user) {
   const meta = user?.user_metadata || {};
@@ -85,12 +87,17 @@ export function initUserMenu(user) {
     }
   });
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isOpen()) {
-      e.stopPropagation();
+  // Capturing, so that this runs before the page's other Escape handlers;
+  // they leave an Escape alone that was already used.
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape' || !isOpen()) return;
+      e.preventDefault();
       close({ restoreFocus: true });
-    }
-  });
+    },
+    true
+  );
 
   document.addEventListener('click', (e) => {
     if (!profile.contains(e.target)) close();
@@ -102,15 +109,22 @@ export function initUserMenu(user) {
   });
 
   const logoutButton = document.getElementById('logout-link');
-  logoutButton?.addEventListener('click', () => {
+  logoutButton?.addEventListener('click', async () => {
     // Logging out uploads pending changes first; show that something is
     // happening and prevent a second click.
-    logoutButton.disabled = true;
     const label = logoutButton.querySelector('span');
-    if (label) label.textContent = 'Logging out…';
-    chrome.runtime.sendMessage({ action: 'authLogout' }, () => {
-      void chrome.runtime.lastError;
-      window.location.href = chrome.runtime.getURL('app/pages/auth.html');
-    });
+    const text = label.textContent;
+    logoutButton.disabled = true;
+    label.textContent = 'Logging out…';
+    try {
+      const response = await chrome.runtime.sendMessage({ action: 'authLogout' });
+      if (!response?.success) throw new Error(response?.error || 'No answer');
+      goToSignIn();
+    } catch (error) {
+      console.error('Logout failed:', error);
+      showNotification('Could not log out. Please try again.', 'error');
+      logoutButton.disabled = false;
+      label.textContent = text;
+    }
   });
 }

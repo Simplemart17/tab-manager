@@ -16,6 +16,9 @@ function normalize(record) {
     id: KEY,
     collections: Array.isArray(record?.collections) ? [...record.collections] : [],
     workspaces: Array.isArray(record?.workspaces) ? [...record.workspaces] : [],
+    // For a collection whose first upload was never confirmed: the tab ids
+    // it had here. See addCollectionDelete.
+    unconfirmed: { ...(record?.unconfirmed || {}) },
   };
 }
 
@@ -31,15 +34,25 @@ export async function getPendingDeletes() {
   return normalize(await dbService.get('settings', KEY));
 }
 
-export function addCollectionDelete(collectionId) {
+/**
+ * `unconfirmedTabIds` is given when this device tried to upload the
+ * collection but never heard whether that worked. The cloud may then hold
+ * nothing, this device's copy, or (for an id that is the same on every
+ * device, like "Quick saves") a collection another device made. The tab ids
+ * let the sync engine tell the last case apart and leave it alone.
+ */
+export function addCollectionDelete(collectionId, unconfirmedTabIds = null) {
   return change((pending) => {
     if (!pending.collections.includes(collectionId)) pending.collections.push(collectionId);
+    if (unconfirmedTabIds) pending.unconfirmed[collectionId] = [...unconfirmedTabIds];
+    else delete pending.unconfirmed[collectionId];
   });
 }
 
 export function clearCollectionDelete(collectionId) {
   return change((pending) => {
     pending.collections = pending.collections.filter((id) => id !== collectionId);
+    delete pending.unconfirmed[collectionId];
   });
 }
 
@@ -73,6 +86,7 @@ export function clearAllPendingDeletes() {
   return change((pending) => {
     pending.collections = [];
     pending.workspaces = [];
+    pending.unconfirmed = {};
   });
 }
 

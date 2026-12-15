@@ -303,6 +303,12 @@ body {
   z-index: 9999;
   transition: opacity 0.25s ease;
 }
+.page-loading.failed {
+  flex-direction: column;
+  gap: 16px;
+  color: var(--text-color);
+  text-align: center;
+}
 .page-loading.hidden { opacity: 0; pointer-events: none; }
 [data-theme="dark"] .page-loading { background: var(--bg-primary, #1e1e2e); }
 
@@ -1336,6 +1342,10 @@ button[title]:hover::after {
   color: var(--border-color);
 }
 
+.empty-search-results .button {
+  margin-top: 16px;
+}
+
 .empty-search-results h3 {
   margin-bottom: 8px;
   font-weight: 500;
@@ -1417,16 +1427,25 @@ button[title]:hover::after {
 }
 
 /* Notification Styles */
-.notification {
+.notification-stack {
   position: fixed;
   bottom: 20px;
   right: 20px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.notification {
+  pointer-events: auto;
   padding: 12px 16px;
   border-radius: 8px;
   background-color: var(--surface-color);
   color: var(--text-color);
   box-shadow: var(--shadow-md);
-  z-index: 1000;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1971,14 +1990,6 @@ button[title]:hover::after {
   white-space: nowrap;
 }
 
-.share-emails-list {
-  margin: 12px 0;
-  max-height: 150px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 
 .email-item {
   display: flex;
@@ -2135,8 +2146,21 @@ button[title]:hover::after {
 }
 
 /* Long workspace names give way to the buttons instead of pushing them out. */
+/* A button, so that workspaces can be opened with the keyboard */
 .sidebar-item .icon-text-container {
+  flex: 1;
   min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar.collapsed .sidebar-item .icon-text-container {
+  flex: none;
 }
 
 .sidebar-item .icon-text-container > span:last-child {
@@ -2541,11 +2565,6 @@ textarea.invalid {
 .collection-tab-card.selected {
   background-color: var(--accent-element-bg);
   box-shadow: 0 0 0 2px var(--primary-color);
-}
-
-.tab-card.selected {
-  background-color: var(--accent-element-bg);
-  border-color: var(--accent-element-border);
 }
 
 /* Selecting several tabs: while the mode is on, each saved tab shows a

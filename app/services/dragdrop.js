@@ -13,17 +13,23 @@ class DragDropService {
     // view on cancel (drag released outside a valid target).
     this.domMutatedDuringDrag = false;
     this.dropCommitted = false;
+
+    // Set by the page: false while the cards on screen are only some of a
+    // collection's tabs (search results). A tab can then be moved to another
+    // collection, but has no position among the ones not shown.
+    this.canReorderTabs = () => true;
   }
 
   // Set up drag and drop for a tab element — source AND drop target. Tabs
   // can be dragged to reorder (within collection) or move (across
   // collections); siblings slide out of the way live during the drag.
-  setupTabDragDrop(tabElement, tabId, collectionId) {
+  setupTabDragDrop(tabElement, tabId) {
     tabElement.setAttribute('draggable', 'true');
 
     tabElement.addEventListener('dragstart', (e) => {
       e.stopPropagation();
-      this.handleTabDragStart(e, tabId, collectionId);
+      // Read now: the card may have been dragged to another collection.
+      this.handleTabDragStart(e, tabId, tabElement.dataset.collectionId);
     });
 
     tabElement.addEventListener('dragend', (e) => {
@@ -31,7 +37,7 @@ class DragDropService {
     });
 
     tabElement.addEventListener('dragover', (e) => {
-      if (this.draggedItemType !== 'tab') return;
+      if (this.draggedItemType !== 'tab' || !this.canReorderTabs()) return;
       if (this.draggedItem === tabId) return; // don't react to self
       e.preventDefault();
       e.stopPropagation();
@@ -40,17 +46,25 @@ class DragDropService {
     });
 
     tabElement.addEventListener('drop', async (e) => {
-      if (this.draggedItemType !== 'tab') return;
+      // Not reordering: the collection around it takes the drop.
+      if (this.draggedItemType !== 'tab' || !this.canReorderTabs()) return;
       e.preventDefault();
       e.stopPropagation(); // prevent collection-level drop from firing
       await this.commitTabDropFromDom();
     });
   }
 
-  // Above midpoint → drop before; below → drop after.
+  // Where cards sit next to each other: left half → before, right half →
+  // after. In a single column: upper half → before, lower half → after.
   isDropBefore(e, tabElement) {
     const rect = tabElement.getBoundingClientRect();
-    return e.clientY < rect.top + rect.height / 2;
+    // offsetTop, not the rect: cards may be in the middle of an animation.
+    const hasRowNeighbour = Array.from(tabElement.parentElement.children).some(
+      (el) => el !== tabElement && el.offsetTop === tabElement.offsetTop
+    );
+    return hasRowNeighbour
+      ? e.clientX < rect.left + rect.width / 2
+      : e.clientY < rect.top + rect.height / 2;
   }
 
   /**
@@ -111,12 +125,13 @@ class DragDropService {
 
   /**
    * Commit the drop based on the dragged card's final DOM position. The data
-   * layer is brought in sync with the DOM; no re-render is triggered, so the
-   * animation already running on siblings plays out uninterrupted.
+   * layer is brought in sync with the DOM. Reordering needs no re-render; a
+   * move between collections gets one once the animation has played out,
+   * for the tab counts and a collection that is now empty.
    */
   async commitTabDropFromDom() {
     const draggedNode = document.querySelector('.collection-tab-card.dragging');
-    if (!draggedNode) return;
+    if (!draggedNode || !this.domMutatedDuringDrag) return;
 
     const tabId = draggedNode.dataset.tabId;
     const targetContainer = draggedNode.parentElement;
@@ -128,6 +143,11 @@ class DragDropService {
     const siblings = Array.from(targetContainer.querySelectorAll('.collection-tab-card'));
     const newIndex = siblings.indexOf(draggedNode);
 
+    // Before the first await: `dragend` follows the drop at once, and undoes
+    // what it takes for a cancelled drag.
+    this.dropCommitted = true;
+    draggedNode.dataset.collectionId = targetCollectionId;
+
     try {
       if (sourceCollectionId === targetCollectionId) {
         await dataService.reorderTabInCollection(targetCollectionId, tabId, newIndex);
@@ -138,10 +158,8 @@ class DragDropService {
           tabId,
           newIndex
         );
-        // Update the card's collection reference so subsequent drops work.
-        draggedNode.dataset.collectionId = targetCollectionId;
+        setTimeout(() => this.dispatchDataChangeEvent(), 250);
       }
-      this.dropCommitted = true;
     } catch (err) {
       console.error('Error committing tab drop:', err);
       // Fall back to a reload to reconcile DOM with actual data.
@@ -363,9 +381,7 @@ class DragDropService {
 
     // If we mutated the DOM live but the drop didn't commit (dragged outside
     // a valid target or cancelled), re-sync from data to undo the visual move.
-    if (this.domMutatedDuringDrag && !this.dropCommitted) {
-      this.dispatchDataChangeEvent();
-    }
+    const undoMove = this.domMutatedDuringDrag && !this.dropCommitted;
 
     // Reset drag state
     this.draggedItem = null;
@@ -373,6 +389,8 @@ class DragDropService {
     this.sourceContainerId = null;
     this.domMutatedDuringDrag = false;
     this.dropCommitted = false;
+
+    if (undoMove) this.dispatchDataChangeEvent();
   }
 
   // Handle drop on a collection
@@ -412,28 +430,27 @@ class DragDropService {
 
       if (data.type !== 'tab') return;
 
-      // If the user hovered over individual tab cards during the drag, live
-      // reorder has already placed the dragged node where they dropped. Just
-      // commit based on DOM position and skip the full re-render.
+      // If the user hovered over the tab cards of this collection, live
+      // reorder has already placed the dragged card where they dropped it.
       const draggedNode = document.querySelector('.collection-tab-card.dragging');
-      if (this.domMutatedDuringDrag && draggedNode) {
+      if (this.domMutatedDuringDrag && draggedNode && dropEl.contains(draggedNode)) {
         this.showDropFeedback(dropEl, 'success');
         await this.commitTabDropFromDom();
         return;
       }
 
-      // No live reorder happened — dropped on empty collection area. Fall back
-      // to the original "append to target" behavior for cross-collection moves.
+      // Dropped on an empty or collapsed collection, or on a header. (The card
+      // may have slid into another collection on the way; that was only a
+      // preview.) Add it at the end, unless it already belongs here.
       if (!data.sourceId || data.sourceId === targetCollectionId) return;
+      this.dropCommitted = true;
 
       const sourceCollection = await dataService.getCollection(data.sourceId);
       const targetCollection = await dataService.getCollection(targetCollectionId);
-      if (!sourceCollection || !targetCollection) return;
-
-      this.showDropFeedback(dropEl, 'success');
+      if (!sourceCollection || !targetCollection) throw new Error('The collection no longer exists');
 
       await dataService.moveTabBetweenCollections(data.sourceId, targetCollectionId, data.id);
-      this.dropCommitted = true;
+      this.showDropFeedback(dropEl, 'success');
       this.dispatchDataChangeEvent();
 
       const notificationEvent = new CustomEvent('sim-tab-moved', {
@@ -446,6 +463,7 @@ class DragDropService {
     } catch (error) {
       console.error('Error handling collection drop:', error);
       this.showDropFeedback(dropEl, 'error');
+      this.dispatchDataChangeEvent(); // show things as they are stored
     }
   }
 
@@ -453,8 +471,9 @@ class DragDropService {
   async handleSpaceDrop(e, targetSpaceId) {
     e.preventDefault();
 
-    // Remove drag-over class
-    e.currentTarget.classList.remove('drag-over');
+    // Gone from the event once something has been awaited
+    const dropEl = e.currentTarget;
+    this.handleDragLeave(e, dropEl);
 
     try {
       // Try to get data from different formats
@@ -475,7 +494,7 @@ class DragDropService {
 
       if (data.type === 'collection') {
         // Add visual feedback for the drop
-        this.showDropFeedback(e.currentTarget, 'success');
+        this.showDropFeedback(dropEl, 'success');
 
         // Move collection to a different space
         // Its place in the old workspace's order means nothing in the new one.
@@ -486,7 +505,7 @@ class DragDropService {
       }
     } catch (error) {
       console.error('Error handling space drop:', error);
-      this.showDropFeedback(e.currentTarget, 'error');
+      this.showDropFeedback(dropEl, 'error');
     }
   }
 

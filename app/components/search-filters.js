@@ -1,285 +1,156 @@
 // app/components/search-filters.js
 import searchService from '../services/search.js';
 
+const DATE_OPTIONS = [
+  ['today', 'Today'],
+  ['week', 'Past Week'],
+  ['month', 'Past Month'],
+  ['year', 'Past Year'],
+];
+
+// Each filter: its key in `activeFilters`, how it is labelled, and its
+// choices as [value, label] pairs taken from the saved data.
+const FILTERS = [
+  { key: 'collectionName', id: 'filter-collection', label: 'Collection', all: 'All Collections', options: (data) => data.collections.map((name) => [name, name]) },
+  { key: 'spaceId', id: 'filter-space', label: 'Space', all: 'All Spaces', options: (data) => data.spaces.map((space) => [space.id, space.name]) },
+  { key: 'dateAdded', id: 'filter-date', label: 'Date Added', all: 'Any Time', options: () => DATE_OPTIONS },
+  { key: 'urlDomain', id: 'filter-domain', label: 'Website', all: 'All Websites', options: (data) => data.domains.map((host) => [host, host]) },
+];
+
 class SearchFilters {
   constructor() {
-    this.filtersContainer = null;
-    this.searchInput = null;
+    this.container = null;
+    this.panel = null;
+    this.toggleBtn = null;
+    this.selects = new Map();
     this.activeFilters = {};
-    this.filterOptions = null;
     this.onFilterChange = null;
   }
 
   /**
-   * Initialize the search filters component
+   * Draw the filters.
    * @param {HTMLElement} container - The container to render filters in
-   * @param {HTMLInputElement} searchInput - The search input element
-   * @param {Function} onFilterChange - Callback when filters change
+   * @param {Function} onFilterChange - Called when a filter is set or cleared
    */
-  async init(container, searchInput, onFilterChange) {
-    this.filtersContainer = container;
-    this.searchInput = searchInput;
+  init(container, onFilterChange) {
+    this.container = container;
     this.onFilterChange = onFilterChange;
-    
-    // Get filter options from search service
-    this.filterOptions = await searchService.getFilterOptions();
-    
-    // Create filter UI
-    this.renderFilters();
-    
-    // Set up search input event listener
-    this.setupSearchListener();
-  }
 
-  /**
-   * Render the filter UI
-   */
-  renderFilters() {
-    if (!this.filtersContainer) return;
-    
-    // Clear existing content
-    this.filtersContainer.innerHTML = '';
-    
-    // Create filter toggle button
-    const toggleBtn = document.createElement('button');
-    toggleBtn.className = 'filter-toggle-btn';
-    toggleBtn.innerHTML = `
+    this.toggleBtn = document.createElement('button');
+    this.toggleBtn.type = 'button';
+    this.toggleBtn.className = 'filter-toggle-btn';
+    this.toggleBtn.setAttribute('aria-expanded', 'false');
+    this.toggleBtn.setAttribute('aria-controls', 'filters-panel');
+    this.toggleBtn.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
       </svg>
       <span>Filters</span>
       <span class="filter-count"></span>
     `;
-    
-    // Create filters panel
-    const filtersPanel = document.createElement('div');
-    filtersPanel.className = 'filters-panel';
-    filtersPanel.style.display = 'none';
-    
-    // Add filter groups
-    filtersPanel.appendChild(this.createCollectionFilter());
-    filtersPanel.appendChild(this.createSpaceFilter());
-    filtersPanel.appendChild(this.createDateFilter());
-    filtersPanel.appendChild(this.createDomainFilter());
-    
-    // Add clear filters button
+    this.toggleBtn.addEventListener('click', () => (this.isOpen() ? this.close() : this.open()));
+
+    this.panel = document.createElement('div');
+    this.panel.id = 'filters-panel';
+    this.panel.className = 'filters-panel';
+    this.panel.style.display = 'none';
+    FILTERS.forEach((filter) => this.panel.appendChild(this.createFilter(filter)));
+
     const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
     clearBtn.className = 'clear-filters-btn';
     clearBtn.textContent = 'Clear Filters';
-    clearBtn.addEventListener('click', () => this.clearFilters());
-    filtersPanel.appendChild(clearBtn);
-    
-    // Add toggle behavior
-    toggleBtn.addEventListener('click', () => {
-      const isVisible = filtersPanel.style.display !== 'none';
-      filtersPanel.style.display = isVisible ? 'none' : 'block';
-      toggleBtn.classList.toggle('active', !isVisible);
+    clearBtn.addEventListener('click', () => {
+      this.reset();
+      this.onFilterChange();
     });
-    
-    // Add to container
-    this.filtersContainer.appendChild(toggleBtn);
-    this.filtersContainer.appendChild(filtersPanel);
-    
-    // Update filter count
+    this.panel.appendChild(clearBtn);
+
+    container.append(this.toggleBtn, this.panel);
     this.updateFilterCount();
+
+    document.addEventListener('click', (e) => {
+      if (!container.contains(e.target)) this.close();
+    });
+    // Capturing, so that this runs before the page's other Escape handlers;
+    // they leave an Escape alone that was already used.
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key !== 'Escape' || !this.isOpen() || document.querySelector('.modal.show')) return;
+        e.preventDefault();
+        this.close();
+        this.toggleBtn.focus();
+      },
+      true
+    );
   }
 
-  /**
-   * Create collection name filter
-   */
-  createCollectionFilter() {
+  isOpen() {
+    return this.panel.style.display !== 'none';
+  }
+
+  // The choices are read each time the panel opens: collections may have
+  // been added, renamed or synced since the last time.
+  async open() {
+    try {
+      await this.refreshOptions();
+    } catch (error) {
+      console.error('Could not load the filter choices:', error);
+    }
+    this.panel.style.display = 'block';
+    this.toggleBtn.classList.add('active');
+    this.toggleBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  close() {
+    this.panel.style.display = 'none';
+    this.toggleBtn.classList.remove('active');
+    this.toggleBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  createFilter({ key, id, label: text, all }) {
     const group = document.createElement('div');
     group.className = 'filter-group';
-    
+
     const label = document.createElement('label');
-    label.textContent = 'Collection';
-    
+    label.textContent = text;
+    label.htmlFor = id;
+
     const select = document.createElement('select');
-    select.id = 'filter-collection';
-    
-    // Add default option
-    const defaultOption = document.createElement('option');
-    defaultOption.value = '';
-    defaultOption.textContent = 'All Collections';
-    select.appendChild(defaultOption);
-    
-    // Add collection options
-    this.filterOptions.collections.forEach(collection => {
-      const option = document.createElement('option');
-      option.value = collection;
-      option.textContent = collection;
-      select.appendChild(option);
-    });
-    
-    // Add change event
+    select.id = id;
+    select.add(new Option(all, ''));
     select.addEventListener('change', () => {
-      if (select.value) {
-        this.activeFilters.collectionName = select.value;
-      } else {
-        delete this.activeFilters.collectionName;
-      }
-      
+      if (select.value) this.activeFilters[key] = select.value;
+      else delete this.activeFilters[key];
       this.updateFilterCount();
-      this.triggerFilterChange();
+      this.onFilterChange();
     });
-    
-    group.appendChild(label);
-    group.appendChild(select);
-    
+    this.selects.set(key, select);
+
+    group.append(label, select);
     return group;
   }
 
-  /**
-   * Create space filter
-   */
-  createSpaceFilter() {
-    const group = document.createElement('div');
-    group.className = 'filter-group';
-    
-    const label = document.createElement('label');
-    label.textContent = 'Space';
-    
-    const select = document.createElement('select');
-    select.id = 'filter-space';
-    
-    // Add default option
-    const defaultOption = document.createElement('option');
-    defaultOption.value = '';
-    defaultOption.textContent = 'All Spaces';
-    select.appendChild(defaultOption);
-    
-    // Add space options
-    this.filterOptions.spaces.forEach(space => {
-      const option = document.createElement('option');
-      option.value = space.id;
-      option.textContent = space.name;
-      select.appendChild(option);
-    });
-    
-    // Add change event
-    select.addEventListener('change', () => {
-      if (select.value) {
-        this.activeFilters.spaceId = select.value;
-      } else {
-        delete this.activeFilters.spaceId;
+  async refreshOptions() {
+    const data = await searchService.getFilterOptions();
+    let dropped = false;
+    FILTERS.forEach(({ key, all, options }) => {
+      const select = this.selects.get(key);
+      select.replaceChildren(
+        new Option(all, ''),
+        ...options(data).map(([value, text]) => new Option(text, value))
+      );
+      select.value = this.activeFilters[key] || '';
+      if (this.activeFilters[key] && !select.value) {
+        // What it was set to no longer exists.
+        select.value = '';
+        delete this.activeFilters[key];
+        dropped = true;
       }
-      
-      this.updateFilterCount();
-      this.triggerFilterChange();
     });
-    
-    group.appendChild(label);
-    group.appendChild(select);
-    
-    return group;
-  }
-
-  /**
-   * Create date filter
-   */
-  createDateFilter() {
-    const group = document.createElement('div');
-    group.className = 'filter-group';
-    
-    const label = document.createElement('label');
-    label.textContent = 'Date Added';
-    
-    const select = document.createElement('select');
-    select.id = 'filter-date';
-    
-    // Add default option
-    const defaultOption = document.createElement('option');
-    defaultOption.value = '';
-    defaultOption.textContent = 'Any Time';
-    select.appendChild(defaultOption);
-    
-    // Add date options
-    const dateLabels = {
-      'today': 'Today',
-      'week': 'Past Week',
-      'month': 'Past Month',
-      'year': 'Past Year'
-    };
-    
-    this.filterOptions.dateOptions.forEach(option => {
-      const optionEl = document.createElement('option');
-      optionEl.value = option;
-      optionEl.textContent = dateLabels[option] || option;
-      select.appendChild(optionEl);
-    });
-    
-    // Add change event
-    select.addEventListener('change', () => {
-      if (select.value) {
-        this.activeFilters.dateAdded = select.value;
-      } else {
-        delete this.activeFilters.dateAdded;
-      }
-      
-      this.updateFilterCount();
-      this.triggerFilterChange();
-    });
-    
-    group.appendChild(label);
-    group.appendChild(select);
-    
-    return group;
-  }
-
-  /**
-   * Create domain filter
-   */
-  createDomainFilter() {
-    const group = document.createElement('div');
-    group.className = 'filter-group';
-    
-    const label = document.createElement('label');
-    label.textContent = 'Website';
-    
-    const select = document.createElement('select');
-    select.id = 'filter-domain';
-    
-    // Add default option
-    const defaultOption = document.createElement('option');
-    defaultOption.value = '';
-    defaultOption.textContent = 'All Websites';
-    select.appendChild(defaultOption);
-    
-    // Add domain options
-    this.filterOptions.domains.forEach(domain => {
-      const option = document.createElement('option');
-      option.value = domain;
-      option.textContent = domain;
-      select.appendChild(option);
-    });
-    
-    // Add change event
-    select.addEventListener('change', () => {
-      if (select.value) {
-        this.activeFilters.urlDomain = select.value;
-      } else {
-        delete this.activeFilters.urlDomain;
-      }
-      
-      this.updateFilterCount();
-      this.triggerFilterChange();
-    });
-    
-    group.appendChild(label);
-    group.appendChild(select);
-    
-    return group;
-  }
-
-  /**
-   * Set up search input listener
-   */
-  setupSearchListener() {
-    if (!this.searchInput) return;
-    
-    this.searchInput.addEventListener('input', () => {
-      this.triggerFilterChange();
-    });
+    this.updateFilterCount();
+    if (dropped) this.onFilterChange();
   }
 
   /**
@@ -287,60 +158,27 @@ class SearchFilters {
    */
   updateFilterCount() {
     const count = Object.keys(this.activeFilters).length;
-    const countEl = this.filtersContainer.querySelector('.filter-count');
-    
-    if (countEl) {
-      if (count > 0) {
-        countEl.textContent = count;
-        countEl.style.display = 'inline-flex';
-      } else {
-        countEl.style.display = 'none';
-      }
-    }
-    
-    // Update toggle button appearance
-    const toggleBtn = this.filtersContainer.querySelector('.filter-toggle-btn');
-    if (toggleBtn) {
-      toggleBtn.classList.toggle('has-filters', count > 0);
-    }
+    const badge = this.toggleBtn.querySelector('.filter-count');
+    badge.textContent = count || '';
+    badge.style.display = count > 0 ? 'inline-flex' : 'none';
+    this.toggleBtn.classList.toggle('has-filters', count > 0);
   }
 
-  /**
-   * Clear all active filters
-   */
-  clearFilters() {
+  /** Set every filter back to "all", without running a search. */
+  reset() {
     this.activeFilters = {};
-    
-    // Reset all select elements
-    const selects = this.filtersContainer.querySelectorAll('select');
-    selects.forEach(select => {
+    if (!this.container) return;
+    this.selects.forEach((select) => {
       select.value = '';
     });
-    
     this.updateFilterCount();
-    this.triggerFilterChange();
-  }
-
-  /**
-   * Trigger the filter change callback
-   */
-  triggerFilterChange() {
-    if (this.onFilterChange) {
-      this.onFilterChange({
-        query: this.searchInput ? this.searchInput.value : '',
-        filters: this.activeFilters
-      });
-    }
   }
 
   /**
    * Get the current active filters
    */
   getActiveFilters() {
-    return {
-      query: this.searchInput ? this.searchInput.value : '',
-      filters: this.activeFilters
-    };
+    return { filters: this.activeFilters };
   }
 }
 

@@ -6,11 +6,11 @@ import {
   menuEntries,
   findOrCreateQuickSaves,
   quickSavesId,
-  isSaveableUrl,
   titleFromUrl,
   QUICK_SAVES_NAME,
 } from '../app/services/quick-save.js';
 import { uuidFromName } from '../app/utils/uuid.js';
+import { isWebUrl } from '../app/utils/domain.js';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER_USER = '00000000-0000-4000-8000-000000000002';
@@ -41,10 +41,10 @@ function fakeData({ spaces = [], collections = [] } = {}) {
 }
 
 test('only web pages can be saved', () => {
-  assert.equal(isSaveableUrl('https://example.com/a'), true);
-  assert.equal(isSaveableUrl('http://example.com'), true);
+  assert.equal(isWebUrl('https://example.com/a'), true);
+  assert.equal(isWebUrl('http://example.com'), true);
   for (const url of ['chrome://extensions', 'file:///etc/hosts', 'javascript:alert(1)', 'about:blank', '', undefined]) {
-    assert.equal(isSaveableUrl(url), false, String(url));
+    assert.equal(isWebUrl(url), false, String(url));
   }
 });
 

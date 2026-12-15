@@ -9,6 +9,8 @@ export function createRetryGate({ baseMs = 5000, maxMs = 5 * 60 * 1000, now = Da
   let closedUntil = 0;
   return {
     isOpen: () => now() >= closedUntil,
+    /** Milliseconds until it opens again (0 when it is open). */
+    opensIn: () => Math.max(0, closedUntil - now()),
     record(ok) {
       if (ok) {
         failures = 0;

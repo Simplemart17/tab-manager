@@ -6,12 +6,18 @@
  * Unauthenticated users are automatically redirected to the auth page.
  * All data is synced to Supabase and requires a valid user session.
  */
-import { requestSync, cancelSync, ensureLocalDataOwner, startRealtime, stopRealtime, ensureProfileForCurrentUser } from './services/sync-service.js';
-import { signUp, signIn, signInWithGoogleIdToken, signOut, getSession, validateSession } from './services/auth-service.js';
-import { migrateLocalToCloud } from './services/migration-service.js';
+import {
+  requestSync, cancelSync, ensureLocalDataOwner, startRealtime, stopRealtime,
+  ensureProfileForCurrentUser, isLocalDataBackedUp, clearLocalData,
+} from './services/sync-service.js';
+import {
+  signUp, signIn, signInWithGoogleIdToken, signOut, getSession, validateSession, publicUser,
+  requestPasswordReset, resetPassword, setPassword,
+} from './services/auth-service.js';
 import dataService from './services/data.js';
 import { savePage, menuEntries } from './services/quick-save.js';
 import { createRetryGate } from './services/retry-gate.js';
+import { isPrivateHost } from './utils/domain.js';
 
 const SYNC_ALARM = 'syncTabs';
 const SYNC_INTERVAL_MINUTES = 5;
@@ -51,41 +57,32 @@ const safeApiCall = async (apiCall) => {
   }
 };
 
-// Preferences live in chrome.storage.local. This copy only exists so event
-// handlers can read them synchronously; it is reloaded every time the worker
-// starts and kept current by the storage listener below.
 const DEFAULT_PREFERENCES = {
   theme: 'light',
   colorTheme: 'purple',
   autoSaveEnabled: true
 };
-let userPreferences = { ...DEFAULT_PREFERENCES };
-
-// Handlers that must respect a setting wait for this: an event can wake the
-// worker and be delivered before the stored preferences have been read.
-const preferencesReady = chrome.storage.local
-  .get(['userPreferences'])
-  .then((result) => {
-    if (result.userPreferences) {
-      userPreferences = { ...DEFAULT_PREFERENCES, ...result.userPreferences };
-    }
-  })
-  .catch(() => {});
-
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.userPreferences) {
-    userPreferences = { ...DEFAULT_PREFERENCES, ...(changes.userPreferences.newValue || {}) };
-  }
-});
 
 // Initialize extension
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
   // Save default preferences on first install
   chrome.storage.local.get(['userPreferences'], (result) => {
     if (!result.userPreferences) {
       chrome.storage.local.set({ userPreferences: { ...DEFAULT_PREFERENCES } });
     }
   });
+
+  // Versions up to 1.0.7 kept a list of visited pages. Nothing used it, so
+  // it is no longer recorded; drop what is left of it.
+  chrome.storage.local.remove(['tabHistory', 'tabHistorySyncedAt']);
+
+  // Those versions did not note whose data is on this device either. Do it
+  // now, so that another account signing in later does not inherit it.
+  if (details?.reason === 'update') {
+    signedInUserId()
+      .then((userId) => userId && ensureLocalDataOwner(userId))
+      .catch((error) => console.warn('Could not note who owns the local data:', error?.message || error));
+  }
 
   // Build the right-click menu
   refreshContextMenu();
@@ -94,38 +91,17 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(SYNC_ALARM, { periodInMinutes: SYNC_INTERVAL_MINUTES });
 });
 
-// Function to get favicon URL safely
+// An icon for a page saved without opening the extension. Google is never
+// asked about addresses on a private network.
 const getFaviconUrl = (url) => {
   try {
-    const urlObj = new URL(url);
-    return `https://www.google.com/s2/favicons?domain=${urlObj.hostname}&sz=32`;
+    const { hostname } = new URL(url);
+    if (!isPrivateHost(hostname)) return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=32`;
   } catch (e) {
-    return chrome.runtime.getURL('app/assets/icons/icon16.png');
+    // Not an address: use our own icon
   }
+  return chrome.runtime.getURL('app/assets/icons/icon16.png');
 };
-
-// Only http(s) URLs are safe to open — blocks javascript:, data:, file:, chrome:, etc.
-// from poisoned imports or legacy stored rows.
-const isSafeNavigationUrl = (url) => {
-  try {
-    const proto = new URL(url).protocol;
-    return proto === 'http:' || proto === 'https:';
-  } catch (e) {
-    return false;
-  }
-};
-
-// Listen for tab updates
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status !== 'complete') return;
-  preferencesReady.then(() => {
-    if (!userPreferences.autoSaveEnabled) return;
-    // Update tab with safe favicon URL
-    const faviconUrl = getFaviconUrl(tab.url);
-    tab.favIconUrl = faviconUrl;
-    saveTabToHistory(tab);
-  });
-});
 
 // --- Saving without opening the extension -----------------------------------
 //
@@ -299,41 +275,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   try {
     switch (request.action) {
-      case 'getCollections':
-        safeApiCall(async () => {
-          const collections = await dataService.getCollections();
-          sendResponse({ collections });
-        }).catch(handleError);
-        return true;
-
-      case 'saveCollection':
-        safeApiCall(async () => {
-          await dataService.createCollection(request.collection.name, request.collection.spaceId, request.collection.tabs || []);
-          sendResponse({ success: true });
-        }).catch(handleError);
-        return true;
-
-      case 'getTabs':
-        safeApiCall(async () => {
-          const tabs = await chrome.tabs.query({});
-          sendResponse({ tabs });
-        }).catch(handleError);
-        return true;
-
-      case 'openTabs':
-        safeApiCall(async () => {
-          await openTabsInCollection(request.collectionId);
-          sendResponse({ success: true });
-        }).catch(handleError);
-        return true;
-
-      case 'closeTabs':
-        safeApiCall(async () => {
-          await closeTabsInCollection(request.tabIds);
-          sendResponse({ success: true });
-        }).catch(handleError);
-        return true;
-
       case 'syncTabs':
         safeApiCall(async () => {
           // isManualSync = true indicates this is from the sync button (not background sync)
@@ -356,8 +297,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           sendResponse({ success: true });
         }).catch(handleError);
         return true;
-
-
     }
   } catch (error) {
     handleError(error);
@@ -374,60 +313,14 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // Helper functions
 
-function saveTabToHistory(tab) {
-  // Auto-save tab to recent history
-  const timestamp = Date.now();
-  chrome.storage.local.get(['tabHistory'], (result) => {
-    let tabHistory = result.tabHistory || [];
-
-    // Add to history, limiting to 100 entries
-    tabHistory.unshift({
-      id: tab.id,
-      url: tab.url,
-      title: tab.title,
-      favicon: tab.favIconUrl,
-      timestamp
-    });
-
-    if (tabHistory.length > 100) {
-      tabHistory = tabHistory.slice(0, 100);
-    }
-
-    chrome.storage.local.set({ tabHistory });
-  });
-}
-
-async function openTabsInCollection(collectionId) {
-  try {
-    const collection = await dataService.getCollection(collectionId);
-    if (!collection || !collection.tabs || collection.tabs.length === 0) return;
-
-    collection.tabs.forEach(tab => {
-      if (!isSafeNavigationUrl(tab.url)) {
-        console.warn('Skipping unsafe URL from collection:', tab.url);
-        return;
-      }
-      chrome.tabs.create({
-        url: tab.url,
-        active: false
-      });
-    });
-  } catch (error) {
-    console.error('Failed to open tabs in collection', error);
-  }
-}
-
-function closeTabsInCollection(tabIds) {
-  return chrome.tabs.remove(tabIds);
-}
-
 // Sign-in and sign-out wait for a sync, but not forever on a bad connection.
 // The sync keeps running in the background either way.
+function within(ms, promise, fallback) {
+  return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(fallback), ms))]);
+}
+
 function syncWithin(ms) {
-  return Promise.race([
-    requestSync(),
-    new Promise((resolve) => setTimeout(() => resolve({ ok: false, reason: 'still syncing' }), ms)),
-  ]);
+  return within(ms, requestSync(), { ok: false, reason: 'still syncing' });
 }
 
 // Tell every open extension page (new tab pages, popup) to re-read local data.
@@ -470,11 +363,10 @@ async function syncTabs(isManualSync = false) {
 }
 
 async function updateUserPreferences(preferences) {
-  // Merge into what is stored, not into the worker's in-memory copy: after a
-  // worker restart that copy may be defaults, and writing it back would
-  // drop settings this caller did not send (e.g. the color theme).
+  // Merge into what is stored, so settings this caller did not send (e.g.
+  // the color theme) are kept.
   const stored = await chrome.storage.local.get(['userPreferences']);
-  userPreferences = { ...DEFAULT_PREFERENCES, ...(stored.userPreferences || {}), ...preferences };
+  const userPreferences = { ...DEFAULT_PREFERENCES, ...(stored.userPreferences || {}), ...preferences };
   await chrome.storage.local.set({ userPreferences, userPreferencesDirty: Date.now() });
   await syncTabs(false);
 }
@@ -534,16 +426,33 @@ let liveUpdate = Promise.resolve();
 
 // A sync that fails can still have written to the cloud, and those writes
 // come back as change events: without a pause, a sync that keeps failing
-// would restart itself every second.
-const liveGate = createRetryGate({ baseMs: 5000, maxMs: SYNC_INTERVAL_MINUTES * 60 * 1000 });
+// would restart itself every second. When the cloud could not even be read
+// the pauses get long; when only an upload failed they stay short, because
+// changes from other devices do still arrive.
+const livePullGate = createRetryGate({ baseMs: 5000, maxMs: SYNC_INTERVAL_MINUTES * 60 * 1000 });
+const livePushGate = createRetryGate({ baseMs: 5000, maxMs: 30000 });
+let liveCatchUp = null;
 
 async function syncFromLiveUpdate() {
-  if (!liveGate.isOpen()) return;
+  const wait = Math.max(livePullGate.opensIn(), livePushGate.opensIn());
+  if (wait > 0) {
+    // One sync when the pause ends covers everything that arrives in it.
+    if (!liveCatchUp) {
+      liveCatchUp = setTimeout(() => {
+        liveCatchUp = null;
+        syncFromLiveUpdate();
+      }, wait + 50);
+    }
+    return;
+  }
   const result = await syncTabs(false);
-  liveGate.record(Boolean(result?.ok));
+  livePullGate.record(Boolean(result?.ok || result?.pulled));
+  livePushGate.record(Boolean(result?.ok));
 }
 
 function stopLiveUpdates() {
+  clearTimeout(liveCatchUp);
+  liveCatchUp = null;
   if (!liveDispose) return;
   stopRealtime(liveDispose);
   liveDispose = null;
@@ -610,75 +519,100 @@ chrome.runtime.onConnect.addListener((port) => {
   refreshLiveUpdates();
 });
 
-// Auth message handlers
-const AUTH_ACTIONS = new Set(['authRegister', 'authLogin', 'authGoogle', 'authLogout', 'authGetSession']);
+// Auth message handlers. Replies never contain the session's tokens: pages
+// only need to know who is signed in.
+const sessionReply = (user) => ({ success: true, data: { session: user ? { user: publicUser(user) } : null } });
+
+async function logOut() {
+  // Last chance to upload local changes while the session is valid.
+  const finalSync = await syncWithin(8000);
+  if (!finalSync.ok) console.warn('Sync before logout not finished:', finalSync.reason);
+
+  // Saved collections leave this browser with the user, but only when the
+  // cloud is known to hold all of them. Otherwise they stay until this user
+  // signs in again; a different account signing in clears them first
+  // (ensureLocalDataOwner).
+  let backedUp = false;
+  if (finalSync.ok) {
+    try {
+      backedUp = await within(5000, isLocalDataBackedUp(), false);
+    } catch (error) {
+      console.warn('Could not check that everything is uploaded:', error?.message || error);
+    }
+  }
+
+  // A sync still running must stop before the session goes: signed out, the
+  // server answers reads with "no rows" and that must never be merged as
+  // "everything was deleted".
+  cancelSync();
+  await signOut();
+  await refreshLiveUpdates({ now: true });
+  if (backedUp && !(await clearLocalData())) {
+    console.warn('Something changed during logout; local data is kept until the next sign-in.');
+  }
+  await chrome.storage.local.remove(['cachedUser']);
+  refreshContextMenu();
+  notifyPages({ signedOut: true });
+  return { success: true };
+}
+
+const AUTH_HANDLERS = {
+  async authRegister({ email, password }) {
+    const { data, error, needsConfirmation } = await signUp({ email, password });
+    if (error) throw new Error(error.message);
+    if (needsConfirmation) return { success: true, needsConfirmation: true, data: { session: null } };
+    await afterSignIn(data);
+    return sessionReply(data.user);
+  },
+  async authLogin({ email, password }) {
+    const { data, error } = await signIn({ email, password });
+    if (error) throw new Error(error.message);
+    await afterSignIn(data);
+    return sessionReply(data.user);
+  },
+  async authGoogle({ token, nonce }) {
+    const { data, error } = await signInWithGoogleIdToken({ token, nonce });
+    if (error) throw new Error(error.message || 'Google sign-in failed.');
+    await afterSignIn(data);
+    return sessionReply(data.user);
+  },
+  async authRequestReset({ email }) {
+    const { error } = await requestPasswordReset(email);
+    if (error) throw new Error(error.message);
+    return { success: true };
+  },
+  async authResetPassword({ email, code, password }) {
+    const { data, error, signedIn } = await resetPassword({ email, code, password });
+    // The code worked and is used up, but the password was refused: the page
+    // asks for another one and sends it with authSetPassword.
+    if (error) return { error: error.message, codeAccepted: Boolean(signedIn) };
+    await afterSignIn(data);
+    return sessionReply(data.user);
+  },
+  async authSetPassword({ password }) {
+    const { error } = await setPassword(password);
+    if (error) return { error: error.message, codeAccepted: true };
+    const { data } = await getSession();
+    await afterSignIn(data);
+    return sessionReply(data?.session?.user);
+  },
+  authLogout: logOut,
+  async authGetSession() {
+    const { status, user } = await validateSession();
+    // "Could not check" is not "signed out": pages must not treat it so.
+    if (status === 'unknown') return { error: 'Could not check the session.' };
+    return sessionReply(user);
+  },
+};
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (sender?.id && sender.id !== chrome.runtime.id) return;
   // Returning true keeps the reply channel open; only do that for messages
   // this listener answers.
-  if (!AUTH_ACTIONS.has(request?.action)) return;
-  const respondErr = (e) => sendResponse({ error: e?.message || String(e) });
-  (async () => {
-    try {
-      if (request.action === 'authRegister') {
-        const { data, error } = await signUp({ email: request.email, password: request.password });
-        if (error) throw new Error(error.message);
-
-        // Ensure profile exists for this user immediately after signup
-        try {
-          await ensureProfileForCurrentUser();
-        } catch (e) {
-          console.warn('Failed to ensure profile after signup:', e?.message || e);
-        }
-
-        // With email confirmation off a session exists now: upload anything
-        // created locally before signing up. Without a session this is a no-op.
-        try {
-          await migrateLocalToCloud();
-        } catch (e) {
-          console.warn('Initial sync after signup failed:', e?.message || e);
-        }
-        sendResponse({ success: true, data });
-      } else if (request.action === 'authLogin') {
-        const { data, error } = await signIn({ email: request.email, password: request.password });
-        if (error) throw new Error(error.message);
-        await afterSignIn(data);
-        sendResponse({ success: true, data });
-      } else if (request.action === 'authGoogle') {
-        const { data, error } = await signInWithGoogleIdToken({ token: request.token, nonce: request.nonce });
-        if (error) throw new Error(error.message || 'Google sign-in failed.');
-        await afterSignIn(data);
-        sendResponse({ success: true });
-      } else if (request.action === 'authLogout') {
-        // Last chance to upload local changes while the session is valid.
-        const finalSync = await syncWithin(8000);
-        if (!finalSync.ok) console.warn('Sync before logout not finished:', finalSync.reason);
-        // A sync still running must stop before the session goes: signed
-        // out, the server answers reads with "no rows" and that must never
-        // be merged as "everything was deleted".
-        cancelSync();
-        await signOut();
-        await refreshLiveUpdates({ now: true });
-        // Clear user-scoped caches so the next user on this device doesn't inherit them.
-        // Saved collections stay in IndexedDB so anything that could not be
-        // uploaded survives until this user signs in again; if a different
-        // account signs in, the sync clears them first (ensureLocalDataOwner).
-        try { await chrome.storage.local.remove(['cachedUser', 'tabHistory', 'tabHistorySyncedAt']); } catch (_) {}
-        refreshContextMenu();
-        sendResponse({ success: true });
-      } else if (request.action === 'authGetSession') {
-        const sessionResult = await validateSession();
-        if (sessionResult.valid) {
-          sendResponse({ success: true, data: { session: sessionResult.session } });
-        } else {
-          // Don't throw error for invalid session, just return null
-          sendResponse({ success: true, data: { session: null } });
-        }
-      }
-    } catch (e) {
-      respondErr(e);
-    }
-  })();
+  if (!Object.hasOwn(AUTH_HANDLERS, request?.action)) return;
+  AUTH_HANDLERS[request.action](request).then(sendResponse, (error) =>
+    sendResponse({ error: error?.message || String(error) })
+  );
   return true;
 });
 

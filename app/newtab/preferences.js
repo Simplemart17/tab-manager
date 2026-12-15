@@ -1,75 +1,36 @@
 // User preferences functions for the newtab page
 
 import { showNotification, SPACE_ICONS } from './utils.js';
-import {
-  selectedColorTheme,
-  setUserPreferences,
-  setSelectedColorTheme,
-} from './state.js';
+import { selectedColorTheme, setSelectedColorTheme } from './state.js';
+import { applyTheme, previewColorTheme } from '../utils/theme.js';
 import dataService from '../services/data.js';
 
-// Load user preferences
+function showColorChoice(colorTheme) {
+  setSelectedColorTheme(colorTheme);
+  document.querySelectorAll('.color-theme-btn').forEach((btn) => {
+    const chosen = btn.dataset.color === colorTheme;
+    btn.classList.toggle('active', chosen);
+    btn.setAttribute('aria-pressed', String(chosen));
+  });
+}
+
+// Try out a colour while Settings is open
+export function tryColorTheme(colorTheme) {
+  showColorChoice(colorTheme);
+  previewColorTheme(colorTheme);
+}
+
+// Apply the stored preferences to the page and to the Settings form
 export async function loadUserPreferences() {
+  // Not while the user is choosing: it would undo what they picked so far.
+  if (isSettingsOpen()) return;
   try {
-    // Prefer preferences synced from Supabase via chrome.storage.local
-    const result = await chrome.storage.local.get(['userPreferences']);
-    let prefs = result.userPreferences;
-
-    // Fallback to legacy IndexedDB settings if nothing in chrome.storage.local
-    if (!prefs) {
-      const settings = await dataService.getSettings();
-      prefs = {
-        theme: settings.theme,
-        colorTheme: settings.colorTheme,
-        autoSaveEnabled: settings.autoSaveEnabled,
-      };
-    }
-
-    const newPrefs = {
-      theme: prefs.theme || 'light',
-      colorTheme: prefs.colorTheme || 'purple',
-      autoSaveEnabled: prefs.autoSaveEnabled !== false,
-      ...(typeof prefs.syncEnabled === 'boolean'
-        ? { syncEnabled: prefs.syncEnabled }
-        : {}),
-    };
-    setUserPreferences(newPrefs);
-
-    // Apply theme mode
-    if (newPrefs.theme === 'dark') {
-      document.documentElement.setAttribute('data-theme', 'dark');
-    } else if (newPrefs.theme === 'light') {
-      document.documentElement.setAttribute('data-theme', 'light');
-    } else if (newPrefs.theme === 'system') {
-      const prefersDarkScheme = window.matchMedia(
-        '(prefers-color-scheme: dark)'
-      );
-      if (prefersDarkScheme.matches) {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      } else {
-        document.documentElement.setAttribute('data-theme', 'light');
-      }
-    }
-
-    // Apply color theme
-    const colorTheme = newPrefs.colorTheme || 'purple';
-    setSelectedColorTheme(colorTheme);
-    document.documentElement.setAttribute('data-color-theme', colorTheme);
-
-    // Update form elements
-    const themeSelect = document.getElementById('theme-select');
-    if (themeSelect) {
-      themeSelect.value = newPrefs.theme;
-    }
-
-    // Update color theme button selection
-    const colorThemeButtons = document.querySelectorAll('.color-theme-btn');
-    colorThemeButtons.forEach((btn) => {
-      btn.classList.remove('active');
-      if (btn.dataset.color === colorTheme) {
-        btn.classList.add('active');
-      }
-    });
+    // Prefer preferences synced from Supabase via chrome.storage.local,
+    // with the settings kept in IndexedDB by older versions as a fallback.
+    const { userPreferences } = await chrome.storage.local.get(['userPreferences']);
+    const { theme, colorTheme } = applyTheme(userPreferences || (await dataService.getSettings()) || {});
+    document.getElementById('theme-select').value = theme;
+    showColorChoice(colorTheme);
   } catch (error) {
     console.error('Error loading user preferences:', error);
   }
@@ -78,46 +39,20 @@ export async function loadUserPreferences() {
 // Save settings
 export async function saveSettings() {
   try {
-    const themeSelect = document.getElementById('theme-select');
-    const updatedPreferences = {
-      theme: themeSelect.value,
+    const preferences = {
+      theme: document.getElementById('theme-select').value,
       colorTheme: selectedColorTheme,
     };
+    await dataService.updateSettings(preferences);
+    applyTheme(preferences);
 
-    // Update settings in database
-    await dataService.updateSettings(updatedPreferences);
-
-    // Update local state
-    setUserPreferences(updatedPreferences);
-
-    // Notify background so preferences (including theme & color) can be synced
-    chrome.runtime.sendMessage({
-      action: 'updatePreferences',
-      preferences: updatedPreferences,
+    // The worker stores the preferences and syncs them. Its answer comes
+    // after the sync, so do not wait for it.
+    chrome.runtime.sendMessage({ action: 'updatePreferences', preferences }, () => {
+      void chrome.runtime.lastError;
     });
 
-    // Apply theme mode
-    if (updatedPreferences.theme === 'dark') {
-      document.documentElement.setAttribute('data-theme', 'dark');
-    } else if (updatedPreferences.theme === 'light') {
-      document.documentElement.setAttribute('data-theme', 'light');
-    } else if (updatedPreferences.theme === 'system') {
-      const prefersDarkScheme = window.matchMedia(
-        '(prefers-color-scheme: dark)'
-      );
-      if (prefersDarkScheme.matches) {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      } else {
-        document.documentElement.setAttribute('data-theme', 'light');
-      }
-    }
-
-    // Apply color theme
-    document.documentElement.setAttribute('data-color-theme', selectedColorTheme);
-
-    hideSettingsModal();
-
-    // Show success notification
+    settingsModal().classList.remove('show');
     showNotification('Settings saved successfully');
   } catch (error) {
     console.error('Error saving settings:', error);
@@ -155,14 +90,17 @@ export function initializeIconPicker(gridElement, inputElement, selectedIcon = '
   });
 }
 
+const settingsModal = () => document.getElementById('settings-modal');
+
+export const isSettingsOpen = () => settingsModal().classList.contains('show');
+
 // Show settings modal
 export function showSettingsModal() {
-  const settingsModal = document.getElementById('settings-modal');
-  settingsModal.classList.add('show');
+  settingsModal().classList.add('show');
 }
 
-// Hide settings modal
-export function hideSettingsModal() {
-  const settingsModal = document.getElementById('settings-modal');
-  settingsModal.classList.remove('show');
+// Close without saving: undo the colour that was being tried out.
+export async function cancelSettings() {
+  settingsModal().classList.remove('show');
+  await loadUserPreferences();
 }

@@ -72,7 +72,10 @@ function chunk(list, size) {
 }
 
 function check(error, what) {
-  if (error) throw new Error(`${what}: ${error.message || error}`);
+  if (!error) return;
+  const failure = new Error(`${what}: ${error.message || error}`);
+  failure.code = error.code;
+  throw failure;
 }
 
 // Thrown when a sync must stop where it is (see cancelSync). The per-item
@@ -85,6 +88,9 @@ const rethrowIfCancelled = (error) => {
 // Postgres error codes, as PostgREST reports them.
 const FOREIGN_KEY_VIOLATION = '23503';
 const PERMISSION_DENIED = '42501'; // includes row-level security refusals
+const INVALID_VALUE = '22P02'; // e.g. an id that is not a UUID
+// Answers that mean a table is not there for us, now or in a minute.
+const TABLE_UNAVAILABLE = new Set(['PGRST205', '42P01', PERMISSION_DENIED]);
 
 // A record exactly as a pull wrote it: no local edit has touched it since.
 const untouchedByUser = (record) => Boolean(record) && !record.syncDirty && !record.syncRev;
@@ -114,10 +120,18 @@ async function fetchAll(build, what, key = 'id') {
 
 async function ensureProfile(supabase, user) {
   if (!user) return;
-  await supabase
+  const { data, error } = await supabase
     .from('profiles')
-    .upsert({ user_id: user.id, email: user.email, created_at: nowIso() })
-    .select();
+    .select('user_id,email')
+    .eq('user_id', user.id)
+    .limit(1);
+  check(error, 'loading the profile failed');
+  const existing = data && data[0];
+  if (existing && existing.email === user.email) return;
+  const { error: writeError } = existing
+    ? await supabase.from('profiles').update({ email: user.email }).eq('user_id', user.id)
+    : await supabase.from('profiles').upsert({ user_id: user.id, email: user.email, created_at: nowIso() });
+  check(writeError, 'saving the profile failed');
 }
 
 export async function ensureProfileForCurrentUser() {
@@ -145,6 +159,66 @@ export async function ensureLocalDataOwner(userId) {
     await chrome.storage.local.remove(['tabHistory', 'tabHistorySyncedAt', 'userPreferencesDirty']);
   }
   await chrome.storage.local.set({ localDataOwner: userId });
+}
+
+async function hasUnsyncedChanges() {
+  const pending = await getPendingDeletes();
+  if (pending.collections.length > 0 || pending.workspaces.length > 0) return true;
+  const { userPreferencesDirty } = await chrome.storage.local.get(['userPreferencesDirty']);
+  if (userPreferencesDirty) return true;
+  const records = [...(await dbService.getSpaces()), ...(await dbService.getCollections())];
+  return records.some((record) => record.syncDirty);
+}
+
+/**
+ * Whether everything stored here is in the cloud too: nothing waiting to be
+ * uploaded or deleted, and every collection and tab found there. Only then
+ * may the local copy be dropped. Needs a session; any doubt means "no".
+ */
+export async function isLocalDataBackedUp() {
+  const supabase = getSupabase();
+  const user = supabase && (await getCurrentUser());
+  if (!user) return false;
+
+  if (await hasUnsyncedChanges()) return false;
+  const collections = await dbService.getCollections();
+
+  const cloudCollections = await fetchAll(
+    () => supabase.from('collections').select('id').eq('user_id', user.id),
+    'Checking collections failed'
+  );
+  const cloudTabs = await fetchAll(
+    () => supabase.from('tabs').select('id').eq('user_id', user.id),
+    'Checking tabs failed'
+  );
+  const collectionIds = new Set(cloudCollections.map((row) => row.id));
+  const cloudTabIds = new Set(cloudTabs.map((row) => row.id));
+  return collections.every(
+    (c) => collectionIds.has(c.id) && (c.tabs || []).every((t) => cloudTabIds.has(t.id))
+  );
+}
+
+/**
+ * Forget the signed-out user's data on this device. The order collections
+ * were dragged into exists nowhere else, so it is set aside (ids only) for
+ * when the same user signs in again. Resolves with false, and clears
+ * nothing, when something was changed since the data was last uploaded.
+ */
+export async function clearLocalData() {
+  if (await hasUnsyncedChanges()) return false;
+  const { localDataOwner } = await chrome.storage.local.get(['localDataOwner']);
+  const positions = {};
+  for (const collection of await dbService.getCollections()) {
+    if (typeof collection.position === 'number') positions[collection.id] = collection.position;
+  }
+  await dbService.clear('collections');
+  await dbService.clear('spaces');
+  await clearAllPendingDeletes();
+  await chrome.storage.local.remove(['localDataOwner']);
+  if (localDataOwner && Object.keys(positions).length > 0) {
+    await chrome.storage.local.set({ savedOrder: { owner: localDataOwner, positions } });
+  }
+  return true;
 }
 
 function remoteTabToLocal(row) {
@@ -201,8 +275,9 @@ async function pullRemote(supabase, user, ctx) {
   }
 
   // Markers for collections the user deleted on any device. The table is
-  // optional: if it cannot be read, this sync simply neither applies nor
-  // records deletes across devices.
+  // optional: where it does not exist, deletes are simply not shared. Any
+  // other failure stops the sync like every other read does; carrying on
+  // without the markers would undo a delete, or delete what was restored.
   let deletedIds = null;
   try {
     const rows = await fetchAll(
@@ -212,8 +287,9 @@ async function pullRemote(supabase, user, ctx) {
     );
     deletedIds = new Set(rows.map((row) => row.item_id));
     const cutoff = Date.now() - DELETED_MARKER_DAYS * 24 * 60 * 60 * 1000;
-    ctx.hasExpiredMarkers = rows.some((row) => toMs(row.deleted_at) < cutoff);
+    ctx.expiredMarkers = rows.filter((row) => toMs(row.deleted_at) < cutoff).map((row) => row.item_id);
   } catch (error) {
+    if (!TABLE_UNAVAILABLE.has(error.code)) throw error;
     if (!deletedMarkersWarned) {
       deletedMarkersWarned = true;
       console.info('Deletes are not shared between devices (deleted_items unavailable):', error.message);
@@ -333,6 +409,8 @@ async function pullRemote(supabase, user, ctx) {
   const deletedCollections = new Set(pending.collections);
   const fallbackSpaceId = (await dbService.getSpaces())[0]?.id;
   const remoteCollectionIds = new Set();
+  const { savedOrder } = await chrome.storage.local.get(['savedOrder']);
+  const savedPositions = savedOrder?.owner === user.id ? savedOrder.positions || {} : {};
 
   for (const rc of remoteCollections) {
     remoteCollectionIds.add(rc.id);
@@ -363,6 +441,7 @@ async function pullRemote(supabase, user, ctx) {
           syncDirty: false,
           syncRev: 0,
           syncBase: remoteIds,
+          ...(typeof savedPositions[rc.id] === 'number' ? { position: savedPositions[rc.id] } : {}),
         }];
       }
 
@@ -398,6 +477,15 @@ async function pullRemote(supabase, user, ctx) {
         return [{ ...current, tabs, syncBase: remoteIds }];
       }
 
+      // Every tab is gone but the collection was not touched since the last
+      // sync. Removing tabs always updates the collection, so this is a
+      // delete caught halfway (or one that was interrupted), seen where
+      // there are no deleted markers. Keep the copy here, and claim to know
+      // nothing about the cloud's.
+      if (remoteTabs.length === 0 && (current.tabs || []).length > 0 && remoteUpdatedAt === current.updatedAt) {
+        return current.syncBase.length === 0 ? [] : [{ ...current, syncBase: [] }];
+      }
+
       // In sync locally: take the cloud version.
       const next = {
         ...current,
@@ -424,10 +512,11 @@ async function pullRemote(supabase, user, ctx) {
     };
 
     await dbService.mutate('collections', [rc.id], ([stored]) => {
-      if (!stored || !stored.neverUploaded) return mergeRemote(stored);
+      if (!stored || !(stored.neverUploaded || stored.uploadUnconfirmed)) return mergeRemote(stored);
       // Created here, and the cloud turns out to hold a collection with the
-      // same id (made on another device): from now on it is a shared one.
-      const { neverUploaded, ...current } = stored;
+      // same id (made on another device, or our own upload whose answer got
+      // lost): from now on it is a shared one.
+      const { neverUploaded, uploadUnconfirmed, ...current } = stored;
       const merged = mergeRemote(current);
       return merged.length > 0 ? merged : [current];
     });
@@ -547,6 +636,9 @@ async function pullRemote(supabase, user, ctx) {
     }
   }
 
+  if (savedOrder) await chrome.storage.local.remove(['savedOrder']);
+
+  ctx.remoteCollectionIds = remoteCollectionIds;
   return { changed, remoteWorkspaceIds };
 }
 
@@ -661,7 +753,7 @@ async function pushCollections(supabase, user, errors, ctx) {
 
   const allCollections = await dbService.getCollections();
   const dirty = allCollections.filter((c) => c.syncDirty);
-  const uploaded = [];
+  let uploaded = [];
   let pushed = 0;
 
   // Tab ids are unique across the whole `tabs` table. If two local
@@ -720,20 +812,23 @@ async function pushCollections(supabase, user, errors, ctx) {
         ctx.deletedIds.delete(snapshot.id);
       }
 
-      // From here on the cloud may hold this collection, so deleting it
-      // locally has to delete it there too (see DataService.deleteCollection).
-      if (snapshot.neverUploaded) {
+      // From here until the answer arrives, the cloud may or may not hold
+      // this collection; deleting it locally now has to check there too
+      // (see DataService.deleteCollection).
+      const neverUploaded = snapshot.neverUploaded === true;
+      const firstUpload = neverUploaded || snapshot.uploadUnconfirmed === true;
+      const setUploadState = async (state) => {
         let stillHere = false;
         await dbService.mutate('collections', [snapshot.id], ([current]) => {
           if (!current) return [];
           stillHere = true;
-          if (!current.neverUploaded) return [];
-          const { neverUploaded, ...known } = current;
-          return [known];
+          const { neverUploaded: _never, uploadUnconfirmed: _unconfirmed, ...known } = current;
+          return [{ ...known, ...state }];
         });
-        // Deleted a moment ago, with nothing queued for the cloud.
-        if (!stillHere) continue;
-      }
+        return stillHere;
+      };
+      // Gone: deleted a moment ago, with nothing queued for the cloud.
+      if (neverUploaded && !(await setUploadState({ uploadUnconfirmed: true }))) continue;
 
       const { error: collectionError } = await supabase.from('collections').upsert({
         id: snapshot.id,
@@ -744,31 +839,39 @@ async function pushCollections(supabase, user, errors, ctx) {
         created_at: toIso(snapshot.createdAt),
         updated_at: toIso(snapshot.updatedAt),
       });
-      if (
-        collectionError &&
-        collectionError.code === PERMISSION_DENIED &&
-        (snapshot.importSourceId === snapshot.id || snapshot.neverUploaded === true)
-      ) {
-        // Its id belongs to another account: imported from a file, or a
-        // first upload under an id somebody else already holds. Give it an
-        // id of its own; the next run uploads it.
-        const renamed = {
-          ...snapshot,
-          id: generateUuid(),
-          tabs: (snapshot.tabs || []).map((t) => ({ ...t, id: generateUuid() })),
-          syncBase: [],
-          syncDirty: true,
-        };
-        const moved = await dbService.deleteIf(
-          'collections',
-          snapshot.id,
-          (current) => Boolean(current) && (current.syncRev || 0) === (snapshot.syncRev || 0)
+      // An error code is an answer: the row was not written. (A dropped
+      // connection has none, and then the outcome stays unknown.)
+      if (collectionError?.code && neverUploaded) await setUploadState({ neverUploaded: true });
+      const unusableId =
+        collectionError?.code === INVALID_VALUE ||
+        (collectionError?.code === PERMISSION_DENIED && (snapshot.importSourceId === snapshot.id || firstUpload));
+      if (unusableId) {
+        // Its id belongs to another account (imported from a file, or a
+        // first upload under an id somebody else already holds) or is one
+        // the database cannot store. Give it an id of its own; the next run
+        // uploads it. Being signed out is refused in the same words, so
+        // rule that out first.
+        await ctx.confirmSession();
+        const { uploadUnconfirmed, ...rest } = snapshot;
+        const renamed = await dbService.replace('collections', snapshot.id, (current) =>
+          ((current.syncRev || 0) === (snapshot.syncRev || 0)
+            ? {
+                ...rest,
+                id: generateUuid(),
+                tabs: (snapshot.tabs || []).map((t) => ({ ...t, id: generateUuid() })),
+                syncBase: [],
+                syncDirty: true,
+                neverUploaded: true,
+              }
+            : null)
         );
-        if (moved) await dbService.mutate('collections', [renamed.id], () => [renamed]);
+        // Open pages still show the old id.
+        if (renamed) ctx.changed += 1;
         ctx.needsAnotherRun = true;
         continue;
       }
       check(collectionError, 'saving the collection failed');
+      if (firstUpload) await setUploadState({});
 
       const tabs = Array.isArray(snapshot.tabs) ? snapshot.tabs : [];
       const rows = tabs.map((t, index) => ({
@@ -789,6 +892,20 @@ async function pushCollections(supabase, user, errors, ctx) {
     } catch (error) {
       rethrowIfCancelled(error);
       errors.push(`Collection "${stored.name}": ${error.message}`);
+    }
+  }
+
+  // Another device may have deleted one of these while it was being
+  // uploaded. The changes made here win (rule 6), so its marker has to go,
+  // or the next sync would remove the copy that was just saved.
+  if (ctx.deletedIds && uploaded.length > 0) {
+    try {
+      await clearOvertakenMarkers(supabase, user, uploaded.map((c) => c.id));
+    } catch (error) {
+      rethrowIfCancelled(error);
+      // Nothing is marked as uploaded: the next sync does all of this again.
+      errors.push(`Checking for deleted collections: ${error.message}`);
+      uploaded = [];
     }
   }
 
@@ -848,6 +965,35 @@ async function pushCollections(supabase, user, errors, ctx) {
   return pushed;
 }
 
+// Remove the deleted markers of collections that are in the cloud. A marker
+// whose collection is gone stays: that delete came after the upload.
+async function clearOvertakenMarkers(supabase, user, collectionIds) {
+  for (const part of chunk(collectionIds, ID_FILTER_CHUNK)) {
+    const { data: markers, error } = await supabase
+      .from('deleted_items')
+      .select('item_id')
+      .eq('user_id', user.id)
+      .in('item_id', part);
+    check(error, 'reading markers failed');
+    if (!markers || markers.length === 0) continue;
+
+    const { data: rows, error: rowsError } = await supabase
+      .from('collections')
+      .select('id')
+      .eq('user_id', user.id)
+      .in('id', markers.map((m) => m.item_id));
+    check(rowsError, 'reading collections failed');
+    if (!rows || rows.length === 0) continue;
+
+    const { error: deleteError } = await supabase
+      .from('deleted_items')
+      .delete()
+      .eq('user_id', user.id)
+      .in('item_id', rows.map((row) => row.id));
+    check(deleteError, 'removing markers failed');
+  }
+}
+
 async function deleteRemoteCollections(supabase, user, collectionIds, ctx) {
   for (const part of chunk(collectionIds, ID_FILTER_CHUNK)) {
     // The marker goes first: once the rows are gone, it is the only way
@@ -899,12 +1045,40 @@ async function pushDeletes(supabase, user, errors, ctx) {
   // before it puts the collection back.
   for (const collectionId of pending.collections) {
     try {
+      // A copy with changes to save is on this device all the same. Never
+      // take away its cloud copy; the entry is settled once that is sorted
+      // out (the local copy deleted, or the entry cleared by a restore).
+      const local = await dbService.getCollection(collectionId);
+      if (local?.syncDirty) continue;
+
+      // This device never heard whether its upload arrived. If the cloud
+      // holds tabs it never had, another device made that collection.
+      const knownTabIds = pending.unconfirmed[collectionId];
+      if (knownTabIds) {
+        const known = new Set(knownTabIds);
+        const rows = await fetchAll(
+          () => supabase.from('tabs').select('id').eq('user_id', user.id).eq('collection_id', collectionId),
+          'checking its tabs failed'
+        );
+        await ctx.confirmSession();
+        if (rows.some((row) => !known.has(row.id))) {
+          await clearCollectionDelete(collectionId);
+          ctx.needsAnotherRun = true; // to fetch it
+          continue;
+        }
+      }
+
       await deleteRemoteCollections(supabase, user, [collectionId], ctx);
       // Without a session a delete removes nothing and reports no error.
       await ctx.confirmSession();
       await clearCollectionDelete(collectionId);
     } catch (error) {
       rethrowIfCancelled(error);
+      if (error.code === INVALID_VALUE) {
+        // Not an id the cloud can hold, so there is nothing to delete.
+        await clearCollectionDelete(collectionId);
+        continue;
+      }
       errors.push(`Deleting a collection: ${error.message}`);
     }
   }
@@ -1006,7 +1180,31 @@ async function pushDeletes(supabase, user, errors, ctx) {
 // A marker only has to outlive the longest time a device stays offline. A
 // device away for longer keeps its copy, as it would without markers.
 async function pruneDeletedMarkers(supabase, user, ctx) {
-  if (!ctx.deletedIds || !ctx.hasExpiredMarkers) return;
+  if (!ctx.deletedIds || ctx.expiredMarkers.length === 0) return;
+
+  // A delete that stopped after writing its marker left the collection's
+  // rows behind. Finish it now: without the marker they would come back.
+  // (This renews the marker, so it outlives the rows again.)
+  const unfinished = ctx.expiredMarkers.filter((id) => ctx.deletedIds.has(id) && ctx.remoteCollectionIds.has(id));
+  if (unfinished.length > 0) {
+    try {
+      for (const part of chunk(unfinished, ID_FILTER_CHUNK)) {
+        // Only those still marked: the collection may have been restored.
+        const { data, error } = await supabase
+          .from('deleted_items')
+          .select('item_id')
+          .eq('user_id', user.id)
+          .in('item_id', part);
+        check(error, 'reading markers failed');
+        await deleteRemoteCollections(supabase, user, (data || []).map((row) => row.item_id), ctx);
+      }
+    } catch (error) {
+      rethrowIfCancelled(error);
+      console.warn('Finishing an old delete failed:', error.message);
+      return;
+    }
+  }
+
   const cutoff = toIso(Date.now() - DELETED_MARKER_DAYS * 24 * 60 * 60 * 1000);
   const { error } = await supabase
     .from('deleted_items')
@@ -1048,30 +1246,6 @@ async function pushSettings(supabase, user, errors) {
   }
 }
 
-// Upload history entries once. (Older versions re-inserted the whole local
-// list on every sync.)
-async function pushHistory(supabase, user) {
-  const stored = await chrome.storage.local.get(['tabHistory', 'tabHistorySyncedAt']);
-  const since = stored.tabHistorySyncedAt || 0;
-  const fresh = (stored.tabHistory || []).filter((h) => h && h.url && (h.timestamp || 0) > since);
-  if (fresh.length === 0) return;
-  const rows = fresh.map((h) => ({
-    user_id: user.id,
-    client_tab_id: String(h.id ?? ''),
-    url: h.url,
-    title: h.title || h.url,
-    favicon: h.favicon || null,
-    timestamp: toIso(h.timestamp),
-  }));
-  const { error } = await supabase.from('tab_history').insert(rows);
-  if (error) {
-    console.warn('History upload failed:', error.message);
-    return;
-  }
-  const newest = Math.max(...fresh.map((h) => h.timestamp || 0));
-  await chrome.storage.local.set({ tabHistorySyncedAt: newest });
-}
-
 async function pushLocal(supabase, user, ctx) {
   const errors = [];
   // Order matters: workspaces must exist before collections reference
@@ -1082,7 +1256,6 @@ async function pushLocal(supabase, user, ctx) {
   ctx.live();
   await pruneDeletedMarkers(supabase, user, ctx);
   await pushSettings(supabase, user, errors);
-  await pushHistory(supabase, user);
   return { pushed, errors };
 }
 
@@ -1111,7 +1284,11 @@ async function runSync() {
   const supabase = getSupabase();
   if (!supabase) return { ok: false, reason: 'Supabase not configured' };
   const user = await getCurrentUser();
-  if (!user) return { ok: false, reason: 'Not signed in' };
+  if (!user) {
+    // No user and still a session: nobody answered, which is not a sign-out.
+    const { data } = await supabase.auth.getSession();
+    return { ok: false, reason: data?.session ? 'The server could not be reached' : 'Not signed in' };
+  }
 
   const generation = syncGeneration;
   const live = () => {
@@ -1129,7 +1306,10 @@ async function runSync() {
     // Ids marked as deleted in the cloud; null when the marker table is not
     // available.
     deletedIds: null,
-    hasExpiredMarkers: false,
+    expiredMarkers: [],
+    remoteCollectionIds: new Set(),
+    // Local records the push changed in a way open pages have to show.
+    changed: 0,
     // Set when this run changed something locally that only a further run
     // can upload.
     needsAnotherRun: false,
@@ -1150,14 +1330,15 @@ async function runSync() {
     console.warn('Sync finished with errors:', errors);
     return {
       ok: false,
-      changed: pulled.changed,
+      pulled: true,
+      changed: pulled.changed + ctx.changed,
       pushed,
       errors,
       reason: errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more)`,
       again: ctx.needsAnotherRun,
     };
   }
-  return { ok: true, changed: pulled.changed, pushed, again: ctx.needsAnotherRun };
+  return { ok: true, pulled: true, changed: pulled.changed + ctx.changed, pushed, again: ctx.needsAnotherRun };
 }
 
 // A request that arrives during a sync earns one more run, also after a
@@ -1169,8 +1350,9 @@ const MAX_RUNS_PER_REQUEST = 3;
  * Run a sync, or join the one in progress. A request made while a sync is
  * running schedules one more run after it, so changes made mid-sync are
  * picked up without two syncs ever overlapping. Never rejects.
- * Resolves with `{ ok, changed, pushed, reason? }`, where `changed` counts
- * local records updated from the cloud (0 means the UI is already current).
+ * Resolves with `{ ok, pulled, changed, pushed, reason? }`. `changed` counts
+ * local records an open page has to re-read (0 means it is already current);
+ * `pulled` is true when the cloud was read, even if an upload failed after.
  */
 export function requestSync() {
   if (activeSync) {

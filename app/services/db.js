@@ -290,6 +290,41 @@ class IndexedDBService {
     });
   }
 
+  /**
+   * Replace a record by one with a different id. `fn(record)` returns the
+   * new record, or nothing to leave everything as it is. Both halves share
+   * one transaction, so the data is never in neither place.
+   * Resolves with the new record, or null when nothing was replaced.
+   */
+  async replace(storeName, id, fn) {
+    const transaction = await this._transaction([storeName], 'readwrite');
+    return new Promise((resolve, reject) => {
+      const store = transaction.objectStore(storeName);
+      let replacement = null;
+      let failure = null;
+      const request = store.get(id);
+      request.onsuccess = () => {
+        try {
+          replacement = (request.result !== undefined && fn(request.result)) || null;
+          if (replacement) {
+            store.delete(id);
+            store.put(replacement);
+          }
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+      transaction.oncomplete = () => resolve(replacement);
+      transaction.onerror = () => {
+        if (!failure) failure = transaction.error;
+      };
+      transaction.onabort = () => {
+        reject(failure || transaction.error || new Error(`Transaction on ${storeName} aborted`));
+      };
+    });
+  }
+
   // Search functionality
   async search(query) {
     const collections = await this.getAll('collections');

@@ -1,3 +1,4 @@
+import { isWebUrl, siteOf } from '../utils/domain.js';
 
 class SmartGroupingService {
   constructor() {
@@ -17,55 +18,33 @@ class SmartGroupingService {
    * @returns {Array} - Array of suggested groups { name: string, tabs: Array }
    */
   suggestGroups(tabs) {
-    if (!tabs || tabs.length === 0) return [];
+    // Only web pages can be saved
+    const webTabs = (tabs || []).filter((tab) => isWebUrl(tab.url));
 
-    // 1. Group by Domain
-    const domainGroups = {};
-    const processedTabIds = new Set();
-
-    tabs.forEach(tab => {
-      try {
-        const url = new URL(tab.url);
-        // Skip special pages
-        if (url.protocol === 'chrome:' || url.protocol === 'edge:' || url.protocol === 'about:') {
-          return;
-        }
-
-        const domain = url.hostname.replace(/^www\./, '');
-        // Get the main domain name (e.g., 'google' from 'google.com', 'github' from 'github.io')
-        const mainDomain = domain.split('.')[0];
-        
-        if (!domainGroups[mainDomain]) {
-          domainGroups[mainDomain] = {
-            name: this.capitalize(mainDomain),
-            tabs: [],
-            score: 0
-          };
-        }
-
-        domainGroups[mainDomain].tabs.push(tab);
-        // Boost score for exact domain matches
-        domainGroups[mainDomain].score += 1;
-      } catch (e) {
-        // Ignore invalid URLs
-      }
+    // 1. Group by site: docs.google.com and mail.google.com belong together
+    const sites = new Map();
+    webTabs.forEach((tab) => {
+      const site = siteOf(new URL(tab.url).hostname);
+      if (!sites.has(site)) sites.set(site, []);
+      sites.get(site).push(tab);
     });
 
-    // Filter out groups with only 1 tab (unless it's a very specific app-like domain?)
-    // For now, only suggest groups with 2+ tabs
-    const validGroups = Object.values(domainGroups)
-      .filter(group => group.tabs.length >= 2)
-      .map(group => {
-        group.tabs.forEach(t => processedTabIds.add(t.id));
-        return {
-          name: group.name,
-          tabs: group.tabs,
-          type: 'domain'
-        };
+    const processedTabIds = new Set();
+    const validGroups = [...sites]
+      .filter(([, siteTabs]) => siteTabs.length >= 2)
+      .map(([site, siteTabs]) => {
+        siteTabs.forEach((tab) => processedTabIds.add(tab.id));
+        return { name: this.siteName(site), site, tabs: siteTabs, type: 'domain' };
       });
+    // amazon.com and amazon.de would both be called "Amazon"
+    const timesUsed = new Map();
+    validGroups.forEach(({ name }) => timesUsed.set(name, (timesUsed.get(name) || 0) + 1));
+    validGroups.forEach((group) => {
+      if (timesUsed.get(group.name) > 1) group.name = group.site;
+    });
 
     // 2. Group remaining tabs by Title Keywords
-    const remainingTabs = tabs.filter(t => !processedTabIds.has(t.id));
+    const remainingTabs = webTabs.filter(t => !processedTabIds.has(t.id));
     const titleGroups = this.groupByTitleKeywords(remainingTabs);
 
     // Merge groups
@@ -78,20 +57,18 @@ class SmartGroupingService {
   groupByTitleKeywords(tabs) {
     if (tabs.length < 2) return [];
 
-    const keywordMap = {};
+    const keywordMap = new Map();
 
     tabs.forEach(tab => {
       const title = (tab.title || '').toLowerCase();
       // Remove special characters and split
-      const words = title.replace(/[^\w\s]/g, ' ').split(/\s+/);
+      const words = title.replace(/[^\p{L}\p{N}_\s]/gu, ' ').split(/\s+/);
       
       const uniqueWords = new Set(words);
       uniqueWords.forEach(word => {
         if (word.length > 3 && !this.stopWords.has(word)) {
-          if (!keywordMap[word]) {
-            keywordMap[word] = [];
-          }
-          keywordMap[word].push(tab);
+          if (!keywordMap.has(word)) keywordMap.set(word, []);
+          keywordMap.get(word).push(tab);
         }
       });
     });
@@ -101,8 +78,8 @@ class SmartGroupingService {
     const usedTabIds = new Set();
 
     // Sort keywords by frequency (descending)
-    const sortedKeywords = Object.entries(keywordMap)
-      .filter(([_, t]) => t.length >= 2)
+    const sortedKeywords = [...keywordMap]
+      .filter(([, t]) => t.length >= 2)
       .sort((a, b) => b[1].length - a[1].length);
 
     for (const [keyword, groupTabs] of sortedKeywords) {
@@ -120,6 +97,12 @@ class SmartGroupingService {
     }
 
     return candidateGroups;
+  }
+
+  // "google.com" -> "Google"; an IP address stays as it is
+  siteName(site) {
+    const isAddress = /^[\d.]+$/.test(site) || site.includes(':');
+    return isAddress ? site : this.capitalize(site.split('.')[0]);
   }
 
   capitalize(str) {

@@ -12,41 +12,33 @@ import { initializeIconPicker } from './preferences.js';
 import dataService from '../services/data.js';
 import dragDropService from '../services/dragdrop.js';
 import { showFieldError } from '../components/dialogs.js';
+import { sortSpaces, workspaceNameProblem } from '../utils/ordering.js';
+import { rememberWorkspace } from './view-state.js';
+import { exitSearch } from './search.js';
 
 // Load spaces
 export async function loadSpaces() {
   try {
-    const spaces = await dataService.getSpaces();
+    const spaces = sortSpaces(await dataService.getSpaces(), spacesSortAscending);
 
     // Default to the first space when none is active, or when the active one
     // no longer exists (deleted, or replaced by a sync).
-    const activeExists = spaces.some((space) => space.id === activeWorkspace);
-    if (!activeExists) {
+    if (!spaces.some((space) => space.id === activeWorkspace)) {
       setActiveWorkspace(spaces.length > 0 ? spaces[0].id : '');
     }
 
-    // Update workspaces list
     renderWorkspaces(spaces);
-
-    // Update collection space select
-    updateCollectionSpaceSelect(spaces);
   } catch (error) {
     console.error('Error loading spaces:', error);
   }
 }
 
-// Render workspaces
+// Render workspaces, in the order given
 export function renderWorkspaces(spaces) {
   const workspacesList = document.getElementById('workspaces-list');
   workspacesList.innerHTML = '';
 
-  // Sort spaces based on current sort order
-  const sortedSpaces = [...spaces].sort((a, b) => {
-    const comparison = a.name.localeCompare(b.name);
-    return spacesSortAscending ? comparison : -comparison;
-  });
-
-  sortedSpaces.forEach((space) => {
+  spaces.forEach((space) => {
     const workspaceItem = document.createElement('div');
     workspaceItem.className = 'sidebar-item';
     workspaceItem.dataset.spaceId = space.id;
@@ -54,8 +46,13 @@ export function renderWorkspaces(spaces) {
       workspaceItem.classList.add('active');
     }
 
-    const iconTextContainer = document.createElement('div');
+    // Its click reaches the listener on the whole item below.
+    const iconTextContainer = document.createElement('button');
+    iconTextContainer.type = 'button';
     iconTextContainer.className = 'icon-text-container';
+    iconTextContainer.title = space.name;
+    iconTextContainer.setAttribute('aria-label', `Open workspace ${space.name}`);
+    if (space.id === activeWorkspace) iconTextContainer.setAttribute('aria-current', 'true');
 
     // Add icon if available
     if (space.icon && SPACE_ICONS[space.icon]) {
@@ -130,71 +127,45 @@ export function renderWorkspaces(spaces) {
   });
 }
 
-// Update collection space select
-export function updateCollectionSpaceSelect(spaces) {
-  const collectionSpaceSelect = document.getElementById('collection-space');
-  collectionSpaceSelect.innerHTML = '';
-
-  spaces.forEach((space) => {
-    const option = document.createElement('option');
-    option.value = space.id;
-    option.textContent = space.name;
-    collectionSpaceSelect.appendChild(option);
-  });
-
-  collectionSpaceSelect.value = activeWorkspace;
-}
-
 // Create workspace
 export async function createWorkspace() {
   const workspaceNameInput = document.getElementById('workspace-name');
-  const workspaceColorInput = document.getElementById('workspace-color');
-  const workspaceIconInput = document.getElementById('workspace-icon');
   const name = workspaceNameInput.value.trim();
-  const color = workspaceColorInput.value;
-  const icon = workspaceIconInput.value || 'briefcase';
-
-  if (!name) {
-    showFieldError(workspaceNameInput, 'Give the workspace a name.');
-    return;
-  }
+  const color = document.getElementById('workspace-color').value;
+  const icon = document.getElementById('workspace-icon').value || 'briefcase';
 
   try {
-    // Create workspace
-    await dataService.createSpace(name, color, icon);
+    const problem = workspaceNameProblem(name, await dataService.getSpaces());
+    if (problem) {
+      showFieldError(workspaceNameInput, problem);
+      return;
+    }
 
-    // Reload spaces
-    await loadSpaces();
-
-    // Hide modal
+    const space = await dataService.createSpace(name, color, icon);
     hideWorkspaceModal();
+    setActiveWorkspaceAndLoad(space.id);
+    await loadSpaces();
+    showNotification(`Workspace "${name}" created`);
   } catch (error) {
     console.error('Error creating workspace:', error);
     showNotification('Could not create the workspace. Please try again.', 'error');
   }
 }
 
-// Set active workspace and dispatch event to load collections
+// Open a workspace. Search results come from all workspaces, so picking one
+// ends a search.
 export function setActiveWorkspaceAndLoad(workspaceId) {
   setActiveWorkspace(workspaceId);
+  rememberWorkspace(workspaceId);
+  exitSearch();
 
-  // Update UI
-  const workspacesList = document.getElementById('workspaces-list');
-  const items = workspacesList.querySelectorAll('.sidebar-item');
-  items.forEach((item) => {
-    item.classList.remove('active');
+  document.querySelectorAll('#workspaces-list .sidebar-item').forEach((item) => {
+    const active = item.dataset.spaceId === workspaceId;
+    item.classList.toggle('active', active);
+    const button = item.querySelector('.icon-text-container');
+    if (active) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
   });
-
-  const activeItem = Array.from(items).find(
-    (item) => item.dataset.spaceId === workspaceId
-  );
-  if (activeItem) {
-    activeItem.classList.add('active');
-  }
-
-  // Update collection space select
-  const collectionSpaceSelect = document.getElementById('collection-space');
-  collectionSpaceSelect.value = workspaceId;
 
   // Dispatch event instead of calling loadCollections() directly to avoid circular dep
   document.dispatchEvent(new CustomEvent('newtab:workspace-changed'));
@@ -251,20 +222,19 @@ export async function renameWorkspace() {
   const color = renameWorkspaceColorInput.value;
   const icon = renameWorkspaceIconInput.value || 'briefcase';
 
-  if (!name) {
-    showFieldError(renameWorkspaceNameInput, 'Give the workspace a name.');
-    return;
-  }
+  const { id } = currentWorkspaceForAction;
 
   try {
-    await dataService.updateSpace(currentWorkspaceForAction.id, {
-      name,
-      color,
-      icon,
-    });
+    const problem = workspaceNameProblem(name, await dataService.getSpaces(), id);
+    if (problem) {
+      showFieldError(renameWorkspaceNameInput, problem);
+      return;
+    }
+
+    await dataService.updateSpace(id, { name, color, icon });
     await loadSpaces();
     hideRenameWorkspaceModal();
-    showNotification('Workspace renamed successfully');
+    showNotification('Workspace saved');
   } catch (error) {
     console.error('Error renaming workspace:', error);
     showNotification('Could not save the workspace. Please try again.', 'error');
@@ -328,31 +298,28 @@ export async function deleteWorkspace() {
   const migrateToWorkspaceSelect = document.getElementById('migrate-to-workspace');
   const targetSpaceId = migrateToWorkspaceSelect.value || null;
 
+  const { id } = currentWorkspaceForAction;
+
   try {
-    await dataService.deleteSpaceWithMigration(
-      currentWorkspaceForAction.id,
-      targetSpaceId
-    );
+    await dataService.deleteSpaceWithMigration(id, targetSpaceId);
+    hideDeleteWorkspaceModal();
 
-    // If we deleted the active workspace, switch to another one
-    if (activeWorkspace === currentWorkspaceForAction.id) {
-      const spaces = await dataService.getSpaces();
-      if (spaces.length > 0) {
-        setActiveWorkspace(spaces[0].id);
-      }
+    // Its collections were moved there: show them. Otherwise loadSpaces
+    // picks another workspace when the deleted one was open.
+    if (activeWorkspace === id && targetSpaceId) {
+      setActiveWorkspace(targetSpaceId);
+      rememberWorkspace(targetSpaceId);
     }
-
     await loadSpaces();
     // Dispatch event to reload collections
     document.dispatchEvent(new CustomEvent('newtab:workspace-changed'));
-    hideDeleteWorkspaceModal();
 
     if (targetSpaceId) {
       showNotification(
-        'Workspace deleted and collections migrated successfully'
+        'Workspace deleted. Its collections were moved.'
       );
     } else {
-      showNotification('Workspace and all collections deleted successfully');
+      showNotification('Workspace deleted');
     }
   } catch (error) {
     console.error('Error deleting workspace:', error);
