@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2bAI/fLrxfj1Lk5vDwMhKY4I5OpYIkjniDY0XlCtkrKPY0fn3psIe/KpkuF/u/rgJGyQi6U32pErtZ9RHTuLuF9FsExu7XhfI+XLmJEh+7iwIOkf4l5xsHBRA3bGFt4d312xhrRlWvcMmMy+ispaOw+zzPvmR1gqxWsYec0bvIpcDHymMnrZQ96Ky2ZRd6yKJouQO8bY63/Mu55xKRCkXNhW1tWrJ5QsK0f/qzYuw90XN/Jb/g+TQgyLXD+gXqHrG9MecU4gSlN1hSGidTXdBMFJ3m7/0OyjR/LgEOFaT36ADbBDHnWNnfrRb0WBm0M+bY4Hce07K2S/pegSvpSCpQIDAQAB",
   "name": "SimpleTab Plus",
   "version": "1.1.0",
   "minimum_chrome_version": "123",
@@ -20,7 +21,7 @@
   },
   "permissions": ["tabs", "storage", "contextMenus", "alarms", "identity"],
   "oauth2": {
-    "client_id": "1098285346443-tdpg0rufpndoug05hk4j7mhjnjfm81ui.apps.googleusercontent.com",
+    "client_id": "1098285346443-15j9vu3gq6obiiqupigr0706kla4r2f3.apps.googleusercontent.com",
     "scopes": ["openid", "email", "profile"]
   },
   "background": {

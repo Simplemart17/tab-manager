@@ -134,7 +134,7 @@ How the new tab page was left (open workspace, sort order, collapsed collections
 
 ### Google sign-in
 
-The auth page shows "Continue with Google" only when `manifest.json` has the `identity` permission and an `oauth2.client_id`. Google accepts the sign-in only from the extension ID registered for that client. The button follows Google's branding rules (logo, colours, text), so restyle it only within those. `docs/` is the public website Google and the Web Store require (home, privacy, terms); `store_assets/google-verification.md` lists the console steps. The page gets an ID token with `chrome.identity.launchWebAuthFlow` and the worker finishes with `signInWithIdToken` (`authGoogle`).
+The auth page shows "Continue with Google" only when `manifest.json` has the `identity` permission and an `oauth2.client_id`. The client must be of type Web application with `https://<extension id>.chromiumapp.org` as a redirect URI (Google refused the Chrome Extension type), and `key` in the manifest keeps the ID the same as in the store. The button follows Google's branding rules (logo, colours, text), so restyle it only within those. `docs/` is the public website Google and the Web Store require (home, privacy, terms); `store_assets/google-verification.md` lists the console steps. The page gets an ID token with `chrome.identity.launchWebAuthFlow` and the worker finishes with `signInWithIdToken` (`authGoogle`).
 
 ### Configuration
 

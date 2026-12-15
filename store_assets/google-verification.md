@@ -29,13 +29,18 @@ The website is the `docs/` folder, served at `https://simpletab.hmverge.work` by
 
 ## 2. Make the extension ID match the Google client
 
-Google accepts a sign-in only from the extension ID registered with the client. A copy loaded from this folder currently has the ID `dinffebclocfibgmjdfdhoelalphieen`, and Google refuses it with `redirect_uri_mismatch`. Giving the folder the same ID as the store version fixes that:
+Google sends people back to an address that contains the extension's ID, and refuses any address that is not registered (`redirect_uri_mismatch`). The store ID is `lijginmoeldccccijglhnlimbgekkjpn`.
 
-1. In the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole), open SimpleTab Plus and copy its Item ID. If it is not there yet, upload a zip without publishing it.
-2. On the Package tab, choose "View public key". Copy the text between the BEGIN and END lines and join it into one line.
-3. Add it to `manifest.json` at the top level: `"key": "<that line>"`.
-4. Reload the extension on `chrome://extensions` and check that its ID is now the Item ID. This copy starts with empty local storage, because Chrome treats a new ID as a new extension. Sync or export first.
-5. In Google Cloud, open Google Auth Platform > Clients. The client used in `manifest.json` must have the type "Chrome Extension" and that Item ID. If not, create a new one and put its client ID in `manifest.json`.
+- The `key` in `manifest.json` gives a copy loaded from this folder the same ID as the store version. It is the public key from the Package tab of the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole). Do not change it.
+- The `client_id` in `manifest.json` belongs to a client in Google Cloud (Google Auth Platform > Clients) of the type **Web application**. The type "Chrome Extension" does not work here: Google refused it for the sign-in window the extension uses.
+- That client has these Authorised redirect URIs:
+
+  ```
+  https://lijginmoeldccccijglhnlimbgekkjpn.chromiumapp.org
+  https://lijginmoeldccccijglhnlimbgekkjpn.chromiumapp.org/
+  ```
+
+The extension does not use the client secret. Never put it in the project.
 
 ## 3. Turn on Google in Supabase
 
