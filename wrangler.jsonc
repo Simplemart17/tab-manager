@@ -1,0 +1,13 @@
+// Hosts the public website in docs/ on Cloudflare. Publish with:
+//   npx wrangler@4 deploy
+// It has nothing to do with the extension itself.
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "simpletab-website",
+  "compatibility_date": "2026-12-15",
+  "assets": { "directory": "./docs" },
+  // Cloudflare creates the DNS record and the certificate for this address.
+  "routes": [{ "pattern": "simpletab.hmverge.work", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

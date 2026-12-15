@@ -56,3 +56,5 @@ build/
 
 # History directories
 .history/
+# Cloudflare local files
+.wrangler/

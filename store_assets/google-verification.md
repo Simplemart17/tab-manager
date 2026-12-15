@@ -14,17 +14,18 @@ SimpleTab Plus asks Google only for `openid`, `email` and `profile`. Google coun
 
 ## 1. Put the website online
 
-You need a domain you own. The home page, privacy policy and terms must all be on it, and open without signing in. A Chrome Web Store listing does not count as a home page. Google's pages do not say whether a free address such as `github.io` is accepted, so a domain of your own is the safe choice.
+The website is the `docs/` folder, served at `https://simpletab.hmverge.work` by Cloudflare. The settings are in `wrangler.jsonc`.
 
-1. Choose a contact email and put it in the pages (it appears as `CONTACT_EMAIL` until you do):
+1. Read the privacy policy and terms. They promise to delete an account within 30 days of a request, and to ask users before using their data in a new way. Change anything you cannot keep to.
+2. Make sure mail to `app@hmverge.work` reaches you. Both pages give it as the contact address.
+3. Publish, and publish again after every change to `docs/`:
 
    ```bash
-   sed -i '' 's/CONTACT_EMAIL/you@yourdomain.com/g' docs/*.html
+   npx wrangler@4 login    # once, opens the browser
+   npx wrangler@4 deploy
    ```
 
-2. Read the privacy policy and terms. They promise to delete an account within 30 days of a request, and to ask users before using their data in a new way. Change anything you cannot keep to.
-3. Upload the contents of `docs/` to your host. It is plain HTML with no build step. GitHub Pages can serve the `docs` folder directly and lets you attach your own domain.
-4. In [Google Search Console](https://search.google.com/search-console), add the domain and verify it, using a Google account that is an owner or editor of the Google Cloud project.
+4. In [Google Search Console](https://search.google.com/search-console), add the domain `hmverge.work` and verify it, using a Google account that is an owner or editor of the Google Cloud project.
 
 ## 2. Make the extension ID match the Google client
 
@@ -41,7 +42,7 @@ Google accepts a sign-in only from the extension ID registered with the client. 
 1. Open Authentication > Providers > Google and enable it.
 2. Add the client ID from `manifest.json` under "Client IDs". Leave "Skip nonce checks" off: the extension sends a nonce.
 3. Check that email confirmation is on for email sign-ups. Otherwise someone could register another person's address before that person signs in with Google.
-4. Under Authentication > URL Configuration, set the Site URL to a page on your website. The link in the confirmation email leads there; it cannot lead back into the extension.
+4. Under Authentication > URL Configuration, set the Site URL to `https://simpletab.hmverge.work/`. The link in the confirmation email leads there; it cannot lead back into the extension.
 5. Under Authentication > Email Templates, open "Reset password" and make sure the text contains `{{ .Token }}`, for example: "Your code is {{ .Token }}". The extension asks for this code under "Forgot password?". The standard template only has a link, which does not work for an extension.
 6. In the SQL editor, run `supabase/migrations/20261215110000_row_level_security.sql` and read the list it prints. Every table must have row security on, and every policy must compare the owner with `auth.uid()`. This is what keeps users from reading each other's tabs.
 
@@ -49,17 +50,17 @@ Now test it: sign out, choose "Continue with Google", and check that your collec
 
 ## 4. Fill in Google's Branding page
 
-In Google Cloud, open Google Auth Platform > Branding. Replace `yourdomain.com` with your domain.
+In Google Cloud, open Google Auth Platform > Branding.
 
 | Field | Value |
 |---|---|
 | App name | `SimpleTab Plus` |
 | User support email | Your Google account, or a Google Group you manage |
 | App logo | `docs/logo-120.png` |
-| Application home page | `https://yourdomain.com/` |
-| Application privacy policy link | `https://yourdomain.com/privacy.html` |
-| Application terms of service link | `https://yourdomain.com/terms.html` |
-| Authorised domains | `yourdomain.com` |
+| Application home page | `https://simpletab.hmverge.work/` |
+| Application privacy policy link | `https://simpletab.hmverge.work/privacy` |
+| Application terms of service link | `https://simpletab.hmverge.work/terms` |
+| Authorised domains | `hmverge.work` |
 | Developer contact information | An email you read: Google writes here about the review |
 
 Under Data Access, list only `openid`, `.../auth/userinfo.email` and `.../auth/userinfo.profile`. Any other scope can trigger a longer review.
