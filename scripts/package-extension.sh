@@ -24,16 +24,12 @@ if [[ -z "${VERSION}" ]]; then
   VERSION="0.0.0"
 fi
 
-# Ensure built background bundle exists
-if [[ ! -f "dist/background.js" ]]; then
-  echo "dist/background.js not found. Building background bundle..." >&2
-  if command -v npm >/dev/null 2>&1; then
-    npm run build:bg
-  else
-    echo "Error: npm not found. Please run 'npm run build:bg' manually before packaging." >&2
-    exit 1
-  fi
+# Always build: bundles left over from an earlier build may not match the source.
+if ! command -v npm >/dev/null 2>&1; then
+  echo "Error: npm not found; it is needed to build the bundles." >&2
+  exit 1
 fi
+npm run build
 
 OUT_DIR="release"
 mkdir -p "$OUT_DIR"
@@ -57,6 +53,9 @@ for path in "${INCLUDES[@]}"; do
     echo "Warning: '$path' not found; skipping." >&2
   fi
 done
+
+# zip adds to an existing archive, which would keep files that are gone now
+rm -f "$OUT_ZIP"
 
 # Zip from the staging directory to ensure only desired content is included
 (cd "$STAGE_DIR" && zip -r -q "$OUT_ZIP" .)

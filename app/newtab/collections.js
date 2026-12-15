@@ -11,6 +11,7 @@ import {
   tabToMove,
   collectionOfTabToMove,
   bulkSelectedTabs,
+  isBulkSelectMode,
   setSelectedTabs,
   setCurrentCollectionForAction,
   setCurrentCollectionForNote,
@@ -18,25 +19,32 @@ import {
   setCollectionOfTabToMove,
 } from './state.js';
 import { loadSpaces } from './workspaces.js';
+import { refreshSearchResults } from './search.js';
+import { isCollapsed, rememberCollapsed } from './view-state.js';
+import { isWebUrl } from '../utils/domain.js';
+import { sortByPosition, sortSpaces, tabCountText } from '../utils/ordering.js';
 import dataService from '../services/data.js';
 import dragDropService from '../services/dragdrop.js';
+import { confirmDialog, showFieldError } from '../components/dialogs.js';
+import { toggleTabSelection, setSelectionMode, describeTabCard, keepSelected } from './tabs.js';
 
 // Load collections
 export async function loadCollections() {
   try {
     // If search is active, show search results instead
     if (isSearchActive) {
-      // Import renderSearchResults lazily to avoid potential issues
-      const { renderSearchResults } = await import('./search.js');
-      renderSearchResults();
+      // Search again: the saved results may list tabs that were just
+      // removed or changed.
+      await refreshSearchResults();
       return;
     }
 
     // Filter collections by active workspace
-    const collections = await dataService.getCollectionsBySpace(
-      activeWorkspace
-    );
-    renderCollections(collections);
+    const workspaceId = activeWorkspace;
+    const collections = await dataService.getCollectionsBySpace(workspaceId);
+    // Another workspace was opened, or a search started, in the meantime.
+    if (workspaceId !== activeWorkspace || isSearchActive) return;
+    renderCollections(sortByPosition(collections));
   } catch (error) {
     console.error('Error loading collections:', error);
     showNotification('Failed to load collections. Please try again.', 'error');
@@ -50,8 +58,14 @@ export function renderCollections(collections) {
 
   collections.forEach((collection) => {
     const collectionGroup = createCollectionGroup(collection);
+    if (isCollapsed(collection.id)) {
+      collectionGroup.classList.add('collapsed');
+      collectionGroup.querySelector('.collection-header')?.setAttribute('aria-expanded', 'false');
+    }
     collectionsList.appendChild(collectionGroup);
   });
+
+  keepSelected(new Set(collections.flatMap((c) => (c.tabs || []).map((tab) => tab.id))));
 }
 
 // Create collection group element
@@ -88,9 +102,8 @@ export function createCollectionGroup(collection) {
 
   const count = document.createElement('div');
   count.className = 'collection-count';
-  count.textContent = `${collection.tabs ? collection.tabs.length : 0} tab${
-    collection.tabs && collection.tabs.length !== 1 ? 's' : ''
-  }`;
+  // Search results show part of a collection and say how much there is.
+  count.textContent = tabCountText(collection.tabs?.length || 0, collection.totalTabs);
 
   // Add action buttons
   const actionsDiv = document.createElement('div');
@@ -99,6 +112,8 @@ export function createCollectionGroup(collection) {
   // Rename button
   const renameBtn = document.createElement('button');
   renameBtn.className = 'collection-action-btn';
+  renameBtn.type = 'button';
+  renameBtn.setAttribute('aria-label', `Rename collection ${collection.name}`);
   renameBtn.title = 'Rename collection';
   renameBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -115,7 +130,9 @@ export function createCollectionGroup(collection) {
   // Note button
   const noteBtn = document.createElement('button');
   noteBtn.className = 'collection-action-btn note';
-  noteBtn.title = 'Edit note';
+  noteBtn.type = 'button';
+  noteBtn.setAttribute('aria-label', `${collection.note ? 'Edit' : 'Add'} note for collection ${collection.name}`);
+  noteBtn.title = collection.note ? 'Edit note' : 'Add note';
   if (collection.note) noteBtn.classList.add('active');
   noteBtn.innerHTML = `
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -232,8 +249,10 @@ export function createCollectionGroup(collection) {
 
   // Toggle collection collapse when header is clicked or activated via keyboard.
   const toggle = () => {
-    toggleCollectionCollapse(group);
-    header.setAttribute('aria-expanded', String(!group.classList.contains('collapsed')));
+    const collapsed = group.classList.toggle('collapsed');
+    header.setAttribute('aria-expanded', String(!collapsed));
+    // Search results always open expanded, to show what was found.
+    if (!isSearchActive) rememberCollapsed(collection.id, collapsed);
   };
   header.addEventListener('click', (e) => {
     // Don't toggle if clicking on action buttons
@@ -265,6 +284,18 @@ export function createCollectionTabCard(tab, collectionId) {
   card.setAttribute('tabindex', '0');
   card.setAttribute('aria-label', `Open tab: ${tab.title || tab.url}`);
 
+  if (bulkSelectedTabs.has(tab.id)) card.classList.add('selected');
+
+  // Check box shown in the corner of the card while selecting several tabs
+  const check = document.createElement('span');
+  check.className = 'collection-tab-check';
+  check.setAttribute('aria-hidden', 'true');
+  check.innerHTML = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12"></polyline>
+    </svg>
+  `;
+
   // Create icon section
   const iconSection = document.createElement('div');
   iconSection.className = 'collection-tab-icon';
@@ -284,7 +315,9 @@ export function createCollectionTabCard(tab, collectionId) {
 
   const title = document.createElement('div');
   title.className = 'collection-tab-title';
-  title.textContent = tab.title;
+  title.textContent = tab.title || tab.url;
+  // The card truncates long titles; the full one is a hover away.
+  card.title = tab.title || tab.url;
 
   // Extract domain for subtitle
   let subtitle = '';
@@ -302,7 +335,7 @@ export function createCollectionTabCard(tab, collectionId) {
   infoSection.appendChild(title);
   infoSection.appendChild(subtitleElement);
 
-  // Create move button (left side)
+  // Move button
   const moveBtn = document.createElement('button');
   moveBtn.className = 'collection-tab-btn move';
   moveBtn.innerHTML = `
@@ -321,15 +354,14 @@ export function createCollectionTabCard(tab, collectionId) {
   moveBtn.setAttribute('aria-label', 'Move tab to another collection');
   moveBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    showMoveTabModal(tab, collectionId);
+    showMoveTabModal(tab, card.dataset.collectionId);
   });
 
-  // Create left actions container
+  // Move sits in the top-left corner, open and remove in the top-right
   const leftActions = document.createElement('div');
   leftActions.className = 'collection-tab-actions-left';
   leftActions.appendChild(moveBtn);
 
-  // Create right actions (open and delete)
   const actions = document.createElement('div');
   actions.className = 'collection-tab-actions';
 
@@ -359,161 +391,159 @@ export function createCollectionTabCard(tab, collectionId) {
   `;
   deleteBtn.title = 'Remove from collection';
   deleteBtn.setAttribute('aria-label', 'Remove tab from collection');
-  deleteBtn.addEventListener('click', (e) => {
+  deleteBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    removeTabFromCollection(tab.id, collectionId);
-    card.remove();
+    // Not the one it was drawn in: the card may have been dragged since.
+    const collectionId = card.dataset.collectionId;
+    const fullName = tab.title || tab.url || 'This tab';
+    const name = fullName.length > 80 ? `${fullName.slice(0, 77)}…` : fullName;
+    const confirmed = await confirmDialog({
+      title: 'Remove this tab?',
+      message: `"${name}" will be removed from its collection. This cannot be undone.`,
+      confirmLabel: 'Remove tab',
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    const cards = () => [...document.querySelectorAll('.collection-tab-card')];
+    const place = cards().findIndex((el) => el.dataset.tabId === tab.id);
+    const removed = await removeTabFromCollection(tab.id, collectionId);
+    if (!removed) return;
+
+    if (isSearchActive) {
+      // The counts on the page are about the search; run it again.
+      await loadCollections();
+      const left = cards();
+      (left[place] || left.at(-1) || document.getElementById('search-input')).focus();
+      return;
+    }
+
+    // The page may have been redrawn while the dialog was open (a sync
+    // brought changes in), so find the card as it is on screen now.
+    const shown = cards().find(
+      (el) => el.dataset.tabId === tab.id && el.dataset.collectionId === collectionId
+    );
+    const isCard = (el) => Boolean(el) && el.classList.contains('collection-tab-card');
+    const neighbour = shown && [shown.nextElementSibling, shown.previousElementSibling].find(isCard);
+    if (shown) shown.remove();
+
+    // The dialog handed focus back to the remove button, which is gone now.
+    const group = [...document.querySelectorAll('.collection-group')].find(
+      (el) => el.dataset.collectionId === collectionId
+    );
+    const target = neighbour || (group && group.querySelector('.collection-header'));
+    if (target) target.focus();
   });
 
   actions.appendChild(openBtn);
   actions.appendChild(deleteBtn);
 
+  describeTabCard(card);
+
   // Assemble the card
+  card.appendChild(check);
   card.appendChild(leftActions);
   card.appendChild(iconSection);
   card.appendChild(infoSection);
   card.appendChild(actions);
 
-  // Open tab when card is clicked or activated via keyboard
-  card.addEventListener('click', () => {
-    openTabFromCollection(tab);
-  });
+  // Clicking (or Enter/Space) opens the tab; while selecting, it selects it.
+  const activate = () => {
+    if (isBulkSelectMode) toggleTabSelection(tab.id, card);
+    else openTabFromCollection(tab);
+  };
+  card.addEventListener('click', activate);
   card.addEventListener('keydown', (e) => {
     if (e.target.closest('button')) return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      openTabFromCollection(tab);
+      activate();
     }
   });
 
   // Set up drag and drop for tabs
-  dragDropService.setupTabDragDrop(card, tab.id, collectionId);
+  dragDropService.setupTabDragDrop(card, tab.id);
 
   return card;
 }
 
+// What is stored for each tab the save dialog was opened with. Open tabs carry
+// `favIconUrl`, saved ones `favicon`; either way a CSP-safe address is kept.
+function selectedTabRecords() {
+  return selectedTabs.map((tab) => ({
+    id: generateUuid(),
+    url: tab.url,
+    title: tab.title,
+    favicon: safeFaviconSrc(tab.favIconUrl || tab.favicon),
+  }));
+}
+
+// Runs after the dialog's tabs were saved (see showSaveModal)
+let afterSave = null;
+
+async function finishSave(message) {
+  const callback = afterSave;
+  hideSaveModal();
+  await loadCollections();
+  if (callback) callback();
+  showNotification(message);
+}
+
 // Save collection
 export async function saveCollection() {
-  const existingCollectionOption = document.getElementById('existing-collection-option');
-  const existingCollectionSelect = document.getElementById('existing-collection-select');
-  const collectionNameInput = document.getElementById('collection-name');
-  const collectionSpaceSelect = document.getElementById('collection-space');
-
-  // Check if we're saving to a new or existing collection
-  const saveToExisting = existingCollectionOption.checked;
-
-  if (saveToExisting) {
-    // Save to existing collection
+  if (document.getElementById('existing-collection-option').checked) {
+    const existingCollectionSelect = document.getElementById('existing-collection-select');
     const collectionId = existingCollectionSelect.value;
 
     if (!collectionId) {
-      alert('Please select a collection');
-      return;
-    }
-
-    if (selectedTabs.length === 0) {
-      alert('No tabs selected');
+      showFieldError(existingCollectionSelect, 'Choose a collection to add the tabs to.');
       return;
     }
 
     try {
-      // Get the existing collection
-      const existingCollection = await dataService.getCollection(collectionId);
-
-      if (!existingCollection) {
-        throw new Error('Collection not found');
-      }
-
-      // Format tabs for storage
-      const newTabs = selectedTabs.map((tab) => {
-        // Check if favicon is valid
-        // Store a CSP-safe favicon URL so the image loads everywhere later.
-        const favicon = safeFaviconSrc(tab.favIconUrl);
-
-        return {
-          id: generateUuid(),
-          url: tab.url,
-          title: tab.title,
-          favicon: favicon,
-        };
-      });
-
-      // Add new tabs to existing collection
-      const updatedTabs = [...(existingCollection.tabs || []), ...newTabs];
-
-      // Update the collection in the database
-      await dataService.updateCollection(collectionId, { tabs: updatedTabs });
-
-      // Reload collections
-      await loadCollections();
-
-      // Hide modal
-      hideSaveModal();
-
-      // Show success message
-      showNotification('Tabs added to collection successfully');
+      // Append to whatever the collection holds at write time
+      await dataService.addTabsToCollection(collectionId, selectedTabRecords());
+      await finishSave('Tabs added to collection successfully');
     } catch (error) {
       console.error('Error adding tabs to collection:', error);
-      alert('Error adding tabs to collection. Please try again.');
+      showNotification('Could not add the tabs to that collection. Please try again.', 'error');
     }
-  } else {
-    // Save as new collection (empty is allowed — tabs can be added later)
-    const name = collectionNameInput.value.trim();
+    return;
+  }
 
-    if (!name) {
-      alert('Please enter a collection name');
-      return;
+  // Save as new collection (empty is allowed — tabs can be added later)
+  const collectionNameInput = document.getElementById('collection-name');
+  const collectionSpaceSelect = document.getElementById('collection-space');
+  const name = collectionNameInput.value.trim();
+
+  if (!name) {
+    showFieldError(collectionNameInput, 'Give the collection a name.');
+    return;
+  }
+
+  try {
+    // Ensure there is at least one workspace/space; for new users, create a default "Personal" space
+    let spaceId = collectionSpaceSelect.value || activeWorkspace;
+    if (!spaceId) {
+      spaceId = (await dataService.ensureDefaultSpace()).id;
+      await loadSpaces();
     }
 
-    try {
-      // Ensure there is at least one workspace/space; for new users, create a default "Personal" space
-      const existingSpaces = await dataService.getSpaces();
-      if (!existingSpaces || existingSpaces.length === 0) {
-        await dataService.ensureDefaultSpace();
-        // Reload spaces UI so the new default space appears and activeWorkspace/selector update
-        await loadSpaces();
-      }
-
-      const spaceId = collectionSpaceSelect.value || activeWorkspace;
-      if (!spaceId) {
-        alert('Please select a workspace');
-        return;
-      }
-
-      // Format tabs for storage
-      const tabs = selectedTabs.map((tab) => {
-        // Check if favicon is valid
-        // Store a CSP-safe favicon URL so the image loads everywhere later.
-        const favicon = safeFaviconSrc(tab.favIconUrl);
-
-        return {
-          id: generateUuid(),
-          url: tab.url,
-          title: tab.title,
-          favicon: favicon,
-        };
-      });
-
-      // Create collection
-      await dataService.createCollection(name, spaceId, tabs);
-
-      // Reload collections
-      await loadCollections();
-
-      // Hide modal
-      hideSaveModal();
-
-      // Show success message
-      showNotification('Collection saved successfully');
-    } catch (error) {
-      console.error('Error saving collection:', error);
-      alert('Error saving collection. Please try again.');
-    }
+    await dataService.createCollection(name, spaceId, selectedTabRecords());
+    await finishSave('Collection saved successfully');
+  } catch (error) {
+    console.error('Error saving collection:', error);
+    showNotification('Could not save the collection. Please try again.', 'error');
   }
 }
 
 // Open tab from collection
 export async function openTabFromCollection(tab) {
+  // A stored chrome://, file: or data: address must never be opened from here.
+  if (!isWebUrl(tab.url)) {
+    showNotification('Only web pages can be opened from a collection.', 'warning');
+    return;
+  }
   try {
     // Check if tab is already open
     const openTabs = await new Promise((resolve) => {
@@ -537,7 +567,8 @@ export async function openTabFromCollection(tab) {
   }
 }
 
-// Remove tab from collection
+// Remove tab from collection. Resolves to true when the tab was removed.
+// Callers ask the user to confirm first.
 export async function removeTabFromCollection(tabId, collectionId) {
   try {
     await dataService.removeTabFromCollection(tabId, collectionId);
@@ -549,15 +580,12 @@ export async function removeTabFromCollection(tabId, collectionId) {
     if (collectionGroup) {
       const countElement = collectionGroup.querySelector('.collection-count');
       if (countElement) {
-        const tabCount = collection.tabs ? collection.tabs.length : 0;
-        countElement.textContent = `${tabCount} tab${
-          tabCount !== 1 ? 's' : ''
-        }`;
+        countElement.textContent = tabCountText(collection?.tabs?.length || 0);
       }
 
       // If no tabs left, show empty message
       const content = collectionGroup.querySelector('.collection-content');
-      if (content && (!collection.tabs || collection.tabs.length === 0)) {
+      if (content && (!collection?.tabs || collection.tabs.length === 0)) {
         content.innerHTML = '';
         const emptyMessage = document.createElement('div');
         emptyMessage.className = 'empty-message';
@@ -565,20 +593,26 @@ export async function removeTabFromCollection(tabId, collectionId) {
         content.appendChild(emptyMessage);
       }
     }
+    return true;
   } catch (error) {
     console.error('Error removing tab from collection:', error);
+    showNotification('Could not remove the tab. Please try again.', 'error');
+    return false;
   }
-}
-
-// Toggle collection collapse
-export function toggleCollectionCollapse(collectionGroup) {
-  collectionGroup.classList.toggle('collapsed');
 }
 
 // Show save collection modal. When `tabs` is empty, the modal switches into
 // "create empty collection" mode — the "Existing Collection" option and the
 // selected-tabs preview are hidden, since there's nothing to save into one.
-export async function showSaveModal(tabs) {
+// `onSaved` runs once the tabs are stored; not when the dialog is cancelled.
+export async function showSaveModal(requestedTabs, { onSaved = null } = {}) {
+  // chrome:// pages, local files and the like cannot be opened again later.
+  const tabs = requestedTabs.filter((tab) => isWebUrl(tab.url));
+  if (requestedTabs.length > 0 && tabs.length === 0) {
+    showNotification('Only web pages can be saved.', 'warning');
+    return;
+  }
+
   const collectionNameInput = document.getElementById('collection-name');
   const selectedTabsList = document.getElementById('selected-tabs');
   const collectionSpaceSelect = document.getElementById('collection-space');
@@ -592,12 +626,12 @@ export async function showSaveModal(tabs) {
   const saveCollectionModal = document.getElementById('save-collection-modal');
 
   setSelectedTabs(tabs);
-  const isEmptyFlow = !Array.isArray(tabs) || tabs.length === 0;
+  afterSave = onSaved;
+  const isEmptyFlow = tabs.length === 0;
 
   // Clear previous data
   collectionNameInput.value = '';
   selectedTabsList.innerHTML = '';
-  collectionSpaceSelect.value = activeWorkspace;
 
   // Reset save options
   newCollectionOption.checked = true;
@@ -633,7 +667,7 @@ export async function showSaveModal(tabs) {
   });
 
   // --- Populate the "new collection" space dropdown ---
-  const spaces = await dataService.getSpaces();
+  const spaces = sortSpaces(await dataService.getSpaces());
   collectionSpaceSelect.innerHTML = '';
   spaces.forEach((space) => {
     const opt = document.createElement('option');
@@ -683,7 +717,7 @@ export async function showSaveModal(tabs) {
 
     const favicon = document.createElement('img');
     favicon.className = 'tab-favicon';
-    favicon.src = navigator.onLine ? safeFaviconSrc(tab.favIconUrl) : getDefaultIconPath();
+    favicon.src = navigator.onLine ? safeFaviconSrc(tab.favIconUrl || tab.favicon) : getDefaultIconPath();
     favicon.onerror = () => {
       favicon.src = getDefaultIconPath();
     };
@@ -706,6 +740,7 @@ export function hideSaveModal() {
   const saveCollectionModal = document.getElementById('save-collection-modal');
   saveCollectionModal.classList.remove('show');
   setSelectedTabs([]);
+  afterSave = null;
 }
 
 // Show move tab modal
@@ -723,7 +758,7 @@ export async function showMoveTabModal(tab, collectionId) {
     '<option value="">Choose a collection...</option>';
 
   // Load spaces
-  const spaces = await dataService.getSpaces();
+  const spaces = sortSpaces(await dataService.getSpaces());
   moveTabSpaceSelect.innerHTML = '<option value="">Choose a space...</option>';
   spaces.forEach((space) => {
     const option = document.createElement('option');
@@ -749,14 +784,14 @@ export async function moveTab() {
   const moveTabCollectionSelect = document.getElementById('move-tab-collection');
 
   if (!tabToMove || !collectionOfTabToMove) {
-    alert('Error: Tab information missing');
+    showNotification('That tab is no longer available. Close this dialog and try again.', 'error');
     return;
   }
 
   const targetCollectionId = moveTabCollectionSelect.value;
 
   if (!targetCollectionId) {
-    alert('Please select a collection');
+    showFieldError(moveTabCollectionSelect, 'Choose the collection to move the tab to.');
     return;
   }
 
@@ -778,7 +813,7 @@ export async function moveTab() {
     showNotification('Tab moved successfully');
   } catch (error) {
     console.error('Error moving tab:', error);
-    alert('Error moving tab. Please try again.');
+    showNotification('Could not move the tab. Please try again.', 'error');
   }
 }
 
@@ -804,7 +839,7 @@ export async function renameCollection() {
   const name = renameCollectionNameInput.value.trim();
 
   if (!name) {
-    alert('Please enter a collection name');
+    showFieldError(renameCollectionNameInput, 'Give the collection a name.');
     return;
   }
 
@@ -815,22 +850,39 @@ export async function renameCollection() {
     showNotification('Collection renamed successfully');
   } catch (error) {
     console.error('Error renaming collection:', error);
-    alert('Error renaming collection. Please try again.');
+    showNotification('Could not rename the collection. Please try again.', 'error');
   }
 }
 
+// Cards are drawn from a copy that can be out of date, and in search results
+// holds only the matching tabs. Anything that counts, shows or puts back
+// what a collection contains reads the stored one.
+async function storedCollection(id) {
+  const collection = await dataService.getCollection(id);
+  if (!collection) {
+    showNotification('That collection no longer exists.', 'warning');
+    await loadCollections();
+  }
+  return collection;
+}
+
 // Show delete collection modal
-export async function showDeleteCollectionModal(collection) {
+export async function showDeleteCollectionModal({ id }) {
+  const collection = await storedCollection(id);
+  if (!collection) return;
   const collectionTabsInfo = document.getElementById('collection-tabs-info');
   const deleteCollectionModal = document.getElementById('delete-collection-modal');
   setCurrentCollectionForAction(collection);
 
   // Update info box
-  const tabCount = collection.tabs ? collection.tabs.length : 0;
+  const tabCount = collection.tabs?.length || 0;
   const infoStrong = document.createElement('strong');
-  infoStrong.textContent = `This collection contains ${tabCount} tab${tabCount !== 1 ? 's' : ''}.`;
-  const infoText = document.createTextNode(' All tabs will be permanently deleted.');
-  collectionTabsInfo.replaceChildren(infoStrong, infoText);
+  infoStrong.textContent =
+    tabCount === 0 ? 'This collection is empty.' : `This collection contains ${tabCountText(tabCount)}.`;
+  collectionTabsInfo.replaceChildren(
+    infoStrong,
+    ...(tabCount === 0 ? [] : [tabCount === 1 ? ' It will be deleted too.' : ' They will be deleted too.'])
+  );
 
   deleteCollectionModal.classList.add('show');
 }
@@ -845,17 +897,13 @@ export function hideDeleteCollectionModal() {
 // Delete collection (with undo)
 export async function deleteCollection() {
   if (!currentCollectionForAction) return;
-  // Snapshot the collection (including tabs/note) so the user can undo.
-  const snapshot = {
-    ...currentCollectionForAction,
-    tabs: Array.isArray(currentCollectionForAction.tabs)
-      ? currentCollectionForAction.tabs.map((t) => ({ ...t }))
-      : [],
-  };
   try {
+    // What undo puts back: the collection as it is now.
+    const snapshot = await storedCollection(currentCollectionForAction.id);
+    hideDeleteCollectionModal();
+    if (!snapshot) return;
     await dataService.deleteCollection(snapshot.id);
     await loadCollections();
-    hideDeleteCollectionModal();
     showUndoNotification(
       `Collection "${snapshot.name}" deleted`,
       async () => {
@@ -865,7 +913,7 @@ export async function deleteCollection() {
     );
   } catch (error) {
     console.error('Error deleting collection:', error);
-    showNotification('Error deleting collection. Please try again.', 'error');
+    showNotification('Could not delete the collection. Please try again.', 'error');
   }
 }
 
@@ -898,14 +946,25 @@ export async function deduplicateTabs(collectionId) {
     }
 
     // Confirm before removing
-    if (
-      confirm(
-        `Found ${duplicateCount} duplicate tab${
-          duplicateCount !== 1 ? 's' : ''
-        }. Remove them?`
-      )
-    ) {
-      await dataService.updateCollection(collectionId, { tabs: uniqueTabs });
+    const plural = duplicateCount !== 1 ? 's' : '';
+    const confirmed = await confirmDialog({
+      title: 'Remove duplicate tabs?',
+      message: `"${collection.name}" has ${duplicateCount} duplicate tab${plural}. The first copy of each link is kept.`,
+      confirmLabel: `Remove ${duplicateCount} duplicate${plural}`,
+    });
+    if (confirmed) {
+      // Recompute from the stored list at write time rather than writing
+      // back the copy read before the confirmation prompt.
+      await dataService.updateCollection(collectionId, (current) => {
+        const seen = new Set();
+        return {
+          tabs: (current.tabs || []).filter((tab) => {
+            if (seen.has(tab.url)) return false;
+            seen.add(tab.url);
+            return true;
+          }),
+        };
+      });
       await loadCollections();
       showNotification(
         `Removed ${duplicateCount} duplicate tab${
@@ -915,7 +974,7 @@ export async function deduplicateTabs(collectionId) {
     }
   } catch (error) {
     console.error('Error deduplicating tabs:', error);
-    alert('Error removing duplicates. Please try again.');
+    showNotification('Could not remove the duplicates. Please try again.', 'error');
   }
 }
 
@@ -925,26 +984,10 @@ export async function saveBulkSelectedTabs() {
     return;
   }
 
-  // Collect all selected tabs
-  const tabs = [];
-  for (const tabId of bulkSelectedTabs) {
-    // Find the tab in collections
-    const collections = await dataService.getCollections();
-    for (const collection of collections) {
-      if (collection.tabs) {
-        const tab = collection.tabs.find((t) => t.id === tabId);
-        if (tab) {
-          tabs.push(tab);
-          break;
-        }
-      }
-    }
-  }
-
-  if (tabs.length > 0) {
-    showSaveModal(tabs);
-    deselectAllTabs();
-  }
+  const collections = await dataService.getCollections();
+  const tabs = collections.flatMap((c) => c.tabs || []).filter((tab) => bulkSelectedTabs.has(tab.id));
+  // The selection stays until the tabs are saved, so that Cancel keeps it.
+  if (tabs.length > 0) await showSaveModal(tabs, { onSaved: () => setSelectionMode(false) });
 }
 
 // Delete bulk selected tabs
@@ -953,15 +996,18 @@ export async function deleteBulkSelectedTabs() {
     return;
   }
 
-  if (
-    !confirm(
-      `Delete ${bulkSelectedTabs.size} selected tab${
-        bulkSelectedTabs.size !== 1 ? 's' : ''
-      }?`
-    )
-  ) {
-    return;
-  }
+  // Counted now: the selection is cleared before the result is announced.
+  const selectedCount = bulkSelectedTabs.size;
+  const selectedPlural = selectedCount !== 1 ? 's' : '';
+  const confirmed = await confirmDialog({
+    title: `Delete ${selectedCount} tab${selectedPlural}?`,
+    message: `The selected tab${selectedPlural} will be removed from ${
+      selectedCount !== 1 ? 'their collections' : 'its collection'
+    }. This cannot be undone.`,
+    confirmLabel: `Delete ${selectedCount} tab${selectedPlural}`,
+    danger: true,
+  });
+  if (!confirmed) return;
 
   try {
     // Group tabs by collection
@@ -984,56 +1030,31 @@ export async function deleteBulkSelectedTabs() {
     }
 
     // Remove tabs from each collection
+    let removed = 0;
     for (const [collectionId, tabIds] of tabsByCollection) {
       for (const tabId of tabIds) {
         await dataService.removeTabFromCollection(tabId, collectionId);
+        removed += 1;
       }
     }
 
-    deselectAllTabs();
+    setSelectionMode(false);
     await loadCollections();
-    showNotification(
-      `Deleted ${bulkSelectedTabs.size} tab${
-        bulkSelectedTabs.size !== 1 ? 's' : ''
-      }`
-    );
+    if (removed === 0) {
+      showNotification('Those tabs were already gone.', 'warning');
+    } else {
+      showNotification(`Deleted ${removed} tab${removed !== 1 ? 's' : ''}`);
+    }
   } catch (error) {
     console.error('Error deleting bulk tabs:', error);
-    alert('Error deleting tabs. Please try again.');
-  }
-}
-
-// Deselect all tabs (needed here for bulk operations)
-function deselectAllTabs() {
-  bulkSelectedTabs.clear();
-  document
-    .querySelectorAll('.collection-tab-card.selected, .tab-card.selected')
-    .forEach((el) => {
-      el.classList.remove('selected');
-      const checkbox = el.querySelector('.tab-checkbox');
-      if (checkbox) checkbox.checked = false;
-    });
-  updateBulkOperationsBar();
-}
-
-// Update bulk operations bar (needed here for bulk operations)
-function updateBulkOperationsBar() {
-  const bulkOperationsBar = document.getElementById('bulk-operations-bar');
-  const bulkSelectedCount = document.getElementById('bulk-selected-count');
-  const count = bulkSelectedTabs.size;
-
-  if (count > 0) {
-    bulkSelectedCount.textContent = `${count} tab${
-      count !== 1 ? 's' : ''
-    } selected`;
-    bulkOperationsBar.style.display = 'flex';
-  } else {
-    bulkOperationsBar.style.display = 'none';
+    showNotification('Could not delete the selected tabs. Please try again.', 'error');
   }
 }
 
 // Show collection note modal
-export function showCollectionNoteModal(collection) {
+export async function showCollectionNoteModal({ id }) {
+  const collection = await storedCollection(id);
+  if (!collection) return;
   const collectionNoteInput = document.getElementById('collection-note-input');
   const collectionNoteModal = document.getElementById('collection-note-modal');
   setCurrentCollectionForNote(collection);
@@ -1064,7 +1085,7 @@ export async function saveCollectionNote() {
     showNotification('Note saved successfully');
   } catch (error) {
     console.error('Error saving note:', error);
-    showNotification('Error saving note', 'error');
+    showNotification('Could not save the note. Please try again.', 'error');
   }
 }
 

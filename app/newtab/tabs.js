@@ -2,17 +2,19 @@
 
 import { showNotification, getDefaultIconPath } from './utils.js';
 import { safeFaviconSrc } from '../utils/favicon.js';
+import { withoutNewTabs } from '../utils/open-tabs.js';
 import {
   currentTabs,
   bulkSelectedTabs,
+  isBulkSelectMode,
   setCurrentTabs,
+  setIsBulkSelectMode,
 } from './state.js';
 
 // Load open tabs
 export function loadOpenTabs() {
   chrome.tabs.query({}, (tabs) => {
-    // Filter out the current tab (new tab page)
-    setCurrentTabs(tabs.filter((tab) => !tab.url.includes('chrome://newtab')));
+    setCurrentTabs(withoutNewTabs(tabs));
     renderOpenTabs();
 
     // If there are tabs, show the tabs pane toggle button
@@ -101,9 +103,10 @@ export function createTabCard(tab) {
 
   suspendBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    chrome.tabs.discard(tab.id, (discardedTab) => {
+    chrome.tabs.discard(tab.id, () => {
       if (chrome.runtime.lastError) {
         console.error(chrome.runtime.lastError);
+        showNotification('That tab could not be suspended.', 'error');
         return;
       }
       // Update UI
@@ -172,7 +175,8 @@ export function openTabsPane() {
   const tabsPane = document.getElementById('tabs-pane');
   const tabsToggleIcon = document.querySelector('.tabs-toggle-icon');
   tabsPane.classList.add('open');
-  tabsToggleIcon.style.transform = 'rotate(180deg)';
+  if (tabsToggleIcon) tabsToggleIcon.style.transform = 'rotate(180deg)';
+  document.getElementById('tabs-toggle-btn')?.setAttribute('aria-expanded', 'true');
 }
 
 // Close tabs pane
@@ -180,7 +184,71 @@ export function closeTabsPane() {
   const tabsPane = document.getElementById('tabs-pane');
   const tabsToggleIcon = document.querySelector('.tabs-toggle-icon');
   tabsPane.classList.remove('open');
-  tabsToggleIcon.style.transform = 'rotate(0deg)';
+  if (tabsToggleIcon) tabsToggleIcon.style.transform = 'rotate(0deg)';
+  document.getElementById('tabs-toggle-btn')?.setAttribute('aria-expanded', 'false');
+}
+
+// --- Selecting several saved tabs at once ----------------------------------
+//
+// "Select" in the toolbar turns selection mode on: clicking a saved tab then
+// selects it instead of opening it, and the bar at the bottom of the page
+// acts on everything selected.
+
+export function setSelectionMode(on) {
+  setIsBulkSelectMode(Boolean(on));
+  document.body.classList.toggle('selection-mode', isBulkSelectMode);
+  const toggle = document.getElementById('bulk-select-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(isBulkSelectMode));
+    toggle.classList.toggle('active', isBulkSelectMode);
+  }
+  // Focus must not be left on a control in the bar that is about to hide.
+  const bar = document.getElementById('bulk-operations-bar');
+  const focused = document.activeElement;
+  const focusLost = !focused || focused === document.body || (bar && bar.contains(focused));
+
+  if (!isBulkSelectMode) {
+    deselectAllTabs();
+    if (focusLost && toggle) toggle.focus();
+  } else {
+    updateBulkOperationsBar();
+  }
+  document.querySelectorAll('.collection-tab-card').forEach(describeTabCard);
+}
+
+/**
+ * Say what activating a saved-tab card does: it opens the tab, or, while
+ * selecting, it is a toggle that selects it.
+ */
+export function describeTabCard(card) {
+  const name = card.title || 'tab';
+  if (isBulkSelectMode) {
+    card.setAttribute('aria-label', `Select tab: ${name}`);
+    card.setAttribute('aria-pressed', String(card.classList.contains('selected')));
+  } else {
+    card.setAttribute('aria-label', `Open tab: ${name}`);
+    card.removeAttribute('aria-pressed');
+  }
+}
+
+/**
+ * Drop selected tabs that are no longer on the page (another workspace was
+ * opened, their collection was deleted, a search narrowed the list): the
+ * bar must never act on tabs the user cannot see.
+ */
+export function keepSelected(visibleTabIds) {
+  let dropped = false;
+  for (const id of Array.from(bulkSelectedTabs)) {
+    if (!visibleTabIds.has(id)) {
+      bulkSelectedTabs.delete(id);
+      dropped = true;
+    }
+  }
+  if (dropped) updateBulkOperationsBar();
+}
+
+export function toggleSelectionMode() {
+  setSelectionMode(!isBulkSelectMode);
 }
 
 // Toggle tab selection
@@ -188,9 +256,11 @@ export function toggleTabSelection(tabId, tabElement) {
   if (bulkSelectedTabs.has(tabId)) {
     bulkSelectedTabs.delete(tabId);
     tabElement.classList.remove('selected');
+    tabElement.setAttribute('aria-pressed', 'false');
   } else {
     bulkSelectedTabs.add(tabId);
     tabElement.classList.add('selected');
+    tabElement.setAttribute('aria-pressed', 'true');
   }
 
   updateBulkOperationsBar();
@@ -200,27 +270,27 @@ export function toggleTabSelection(tabId, tabElement) {
 export function updateBulkOperationsBar() {
   const bulkOperationsBar = document.getElementById('bulk-operations-bar');
   const bulkSelectedCount = document.getElementById('bulk-selected-count');
+  if (!bulkOperationsBar || !bulkSelectedCount) return;
   const count = bulkSelectedTabs.size;
 
-  if (count > 0) {
-    bulkSelectedCount.textContent = `${count} tab${
-      count !== 1 ? 's' : ''
-    } selected`;
-    bulkOperationsBar.style.display = 'flex';
-  } else {
-    bulkOperationsBar.style.display = 'none';
-  }
+  bulkSelectedCount.textContent =
+    count > 0 ? `${count} tab${count !== 1 ? 's' : ''} selected` : 'Click tabs to select them';
+  ['bulk-deselect-all', 'bulk-save-tabs', 'bulk-delete-tabs'].forEach((id) => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = count === 0;
+  });
+  // The bar is the way out of selection mode, so it stays while the mode is on.
+  bulkOperationsBar.style.display = isBulkSelectMode || count > 0 ? 'flex' : 'none';
 }
 
 // Deselect all tabs
 export function deselectAllTabs() {
   bulkSelectedTabs.clear();
   document
-    .querySelectorAll('.collection-tab-card.selected, .tab-card.selected')
+    .querySelectorAll('.collection-tab-card.selected')
     .forEach((el) => {
       el.classList.remove('selected');
-      const checkbox = el.querySelector('.tab-checkbox');
-      if (checkbox) checkbox.checked = false;
+      el.setAttribute('aria-pressed', 'false');
     });
   updateBulkOperationsBar();
 }

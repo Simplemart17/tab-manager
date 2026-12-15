@@ -10,6 +10,8 @@
 //
 // No per-modal call site changes are needed.
 
+import { clearFieldErrors } from './dialogs.js';
+
 const openerMap = new WeakMap();
 
 const FOCUSABLE_SELECTOR = [
@@ -48,16 +50,19 @@ function onOpen(modal) {
     const focusables = getFocusable(modal);
     if (focusables.length === 0) return;
     // Prefer the first non-cancel/close control so the user lands on the
-    // primary action area, not the "Cancel" button.
+    // primary action area, not the "Cancel" button. A destructive button is
+    // never the starting point: a held or repeated Enter must not delete.
     const primary = focusables.find((el) => {
       const id = (el.id || '').toLowerCase();
-      return !id.includes('cancel') && !id.startsWith('close-');
+      return !id.includes('cancel') && !id.startsWith('close-') && !el.classList.contains('danger');
     });
     (primary || focusables[0]).focus();
   });
 }
 
 function onClose(modal) {
+  // A validation message left under a field must not greet the next opening.
+  clearFieldErrors(modal);
   const opener = openerMap.get(modal);
   openerMap.delete(modal);
   if (opener && typeof opener.focus === 'function') {

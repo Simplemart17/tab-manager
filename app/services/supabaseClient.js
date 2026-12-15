@@ -2,10 +2,15 @@ import { createClient } from '@supabase/supabase-js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, hasValidSupabaseConfig } from '../config/supabase-config.js';
 
 let _client = null;
+// Switched off when the client is thrown away: a token refresh it still has
+// under way must not write the session back into storage.
+let _clientStorage = null;
 
 export function getSupabase() {
   if (!hasValidSupabaseConfig()) return null;
   if (!_client) {
+    const clientStorage = { open: true };
+    _clientStorage = clientStorage;
     _client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
         persistSession: true,
@@ -23,6 +28,7 @@ export function getSupabase() {
             }
           },
           setItem: async (key, value) => {
+            if (!clientStorage.open) return;
             try {
               await chrome.storage.local.set({ [key]: value });
             } catch (error) {
@@ -43,6 +49,25 @@ export function getSupabase() {
     });
   }
   return _client;
+}
+
+/**
+ * Remove the stored session without asking the server, and start over with
+ * a new client the next time one is needed.
+ */
+export async function forgetStoredSession() {
+  const client = _client;
+  if (_clientStorage) _clientStorage.open = false;
+  _client = null;
+  _clientStorage = null;
+  try {
+    await client?.auth.stopAutoRefresh();
+  } catch (_) {
+    // The client is being dropped either way.
+  }
+  // The key the Supabase client uses by default.
+  const ref = new URL(SUPABASE_URL).hostname.split('.')[0];
+  await chrome.storage.local.remove([`sb-${ref}-auth-token`]);
 }
 
 export async function getCurrentUser() {

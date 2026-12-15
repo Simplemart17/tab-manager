@@ -6,6 +6,7 @@
   <title>New Tab</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
   <link rel="stylesheet" href="../styles/newtab.css">
+  <script src="../utils/theme-boot.js"></script>
 </head>
 <body>
   <div id="page-loading" class="page-loading"><div class="spinner"></div></div>
@@ -43,12 +44,44 @@
           </svg>
         </button>
         <div class="user-profile" id="user-profile">
-          <button id="user-btn" class="user-btn" aria-haspopup="true" aria-expanded="false">
-            <div class="avatar" id="user-avatar">?</div>
+          <button id="user-btn" class="user-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">
+            <span class="avatar" id="user-avatar" aria-hidden="true">?</span>
             <span class="user-name" id="user-name">User</span>
+            <svg class="user-chevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
           </button>
-          <div class="user-dropdown" id="user-menu" role="menu">
-            <a href="#" id="logout-link" role="menuitem">Log out</a>
+          <div class="user-dropdown" id="user-menu" role="menu" aria-labelledby="user-btn">
+            <div class="user-dropdown-header">
+              <span class="avatar" id="user-menu-avatar" aria-hidden="true">?</span>
+              <div class="user-dropdown-identity">
+                <span class="user-dropdown-name" id="user-menu-name">User</span>
+                <span class="user-dropdown-email" id="user-menu-email"></span>
+              </div>
+            </div>
+            <div class="user-dropdown-divider" role="separator"></div>
+            <button type="button" class="user-dropdown-item" id="user-menu-settings" role="menuitem">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="21" x2="4" y2="14"></line>
+                <line x1="4" y1="10" x2="4" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12" y2="3"></line>
+                <line x1="20" y1="21" x2="20" y2="16"></line>
+                <line x1="20" y1="12" x2="20" y2="3"></line>
+                <line x1="1" y1="14" x2="7" y2="14"></line>
+                <line x1="9" y1="8" x2="15" y2="8"></line>
+                <line x1="17" y1="16" x2="23" y2="16"></line>
+              </svg>
+              <span>Settings</span>
+            </button>
+            <button type="button" class="user-dropdown-item danger" id="logout-link" role="menuitem">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+              <span>Log out</span>
+            </button>
           </div>
         </div>
       </div>
@@ -91,6 +124,21 @@
         <div class="collections-section">
           <div class="section-header">
             <h2>Collections</h2>
+            <div class="section-actions">
+              <button id="bulk-select-toggle" class="toolbar-btn" type="button" aria-pressed="false" title="Select several tabs to add to a collection or delete">
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 11 12 14 22 4"></polyline>
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                </svg>
+                <span>Select</span>
+              </button>
+              <button id="tabs-toggle-btn" class="toolbar-btn" type="button" aria-expanded="false" aria-controls="tabs-pane" title="Show the tabs open in your browser">
+                <span class="tabs-count">0</span>
+                <span class="tabs-toggle-text">Open tabs</span>
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tabs-toggle-icon" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+              </button>
             <button id="new-collection-btn" class="action-btn">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -98,22 +146,12 @@
               </svg>
               New Collection
             </button>
+            </div>
           </div>
 
           <div id="collections-list" class="collections-list">
             <!-- Collections will be added here dynamically -->
           </div>
-        </div>
-
-        <!-- Toggle button for tabs pane -->
-        <div class="tabs-toggle-container">
-          <button id="tabs-toggle-btn" class="tabs-toggle-btn">
-            <span class="tabs-count">0</span>
-            <span class="tabs-toggle-text">Open Tabs</span>
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tabs-toggle-icon">
-              <polyline points="9 18 15 12 9 6"></polyline>
-            </svg>
-          </button>
         </div>
       </main>
 
@@ -167,9 +205,9 @@
         </div>
 
         <div id="new-collection-form">
-          <input type="text" id="collection-name" placeholder="Collection Name">
+          <input type="text" id="collection-name" placeholder="Collection Name" aria-label="Collection name">
           <div class="setting-item">
-            <select id="collection-space">
+            <select id="collection-space" aria-label="Workspace">
             </select>
           </div>
         </div>
@@ -240,56 +278,56 @@
           <div class="setting-item">
             <label>Color Theme</label>
             <div class="color-theme-grid">
-              <button class="color-theme-btn" data-color="purple" title="Purple & Teal">
+              <button type="button" class="color-theme-btn" data-color="purple" title="Purple & Teal">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #914ce6;"></div>
                   <div class="color-swatch" style="background-color: #4ecdc4;"></div>
                 </div>
                 <span>Purple</span>
               </button>
-              <button class="color-theme-btn" data-color="blue" title="Blue & Cyan">
+              <button type="button" class="color-theme-btn" data-color="blue" title="Blue & Cyan">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #3b82f6;"></div>
                   <div class="color-swatch" style="background-color: #06b6d4;"></div>
                 </div>
                 <span>Blue</span>
               </button>
-              <button class="color-theme-btn" data-color="emerald" title="Emerald & Teal">
+              <button type="button" class="color-theme-btn" data-color="emerald" title="Emerald & Teal">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #10b981;"></div>
                   <div class="color-swatch" style="background-color: #14b8a6;"></div>
                 </div>
                 <span>Emerald</span>
               </button>
-              <button class="color-theme-btn" data-color="rose" title="Rose & Pink">
+              <button type="button" class="color-theme-btn" data-color="rose" title="Rose & Pink">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #e11d48;"></div>
                   <div class="color-swatch" style="background-color: #ec4899;"></div>
                 </div>
                 <span>Rose</span>
               </button>
-              <button class="color-theme-btn" data-color="amber" title="Amber & Orange">
+              <button type="button" class="color-theme-btn" data-color="amber" title="Amber & Orange">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #d97706;"></div>
                   <div class="color-swatch" style="background-color: #f97316;"></div>
                 </div>
                 <span>Amber</span>
               </button>
-              <button class="color-theme-btn" data-color="indigo" title="Indigo & Violet">
+              <button type="button" class="color-theme-btn" data-color="indigo" title="Indigo & Violet">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #4f46e5;"></div>
                   <div class="color-swatch" style="background-color: #8b5cf6;"></div>
                 </div>
                 <span>Indigo</span>
               </button>
-              <button class="color-theme-btn" data-color="slate" title="Slate & Gray">
+              <button type="button" class="color-theme-btn" data-color="slate" title="Slate & Gray">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #475569;"></div>
                   <div class="color-swatch" style="background-color: #64748b;"></div>
                 </div>
                 <span>Slate</span>
               </button>
-              <button class="color-theme-btn" data-color="cyan" title="Cyan & Teal">
+              <button type="button" class="color-theme-btn" data-color="cyan" title="Cyan & Teal">
                 <div class="color-preview">
                   <div class="color-swatch" style="background-color: #0891b2;"></div>
                   <div class="color-swatch" style="background-color: #06b6d4;"></div>
@@ -320,8 +358,9 @@
     <div id="workspace-modal" class="modal">
       <div class="modal-content">
         <h3>Create Workspace</h3>
-        <input type="text" id="workspace-name" placeholder="Workspace Name">
+        <input type="text" id="workspace-name" placeholder="Workspace Name" aria-label="Workspace name" maxlength="60">
         <div class="color-picker">
+          <label for="workspace-color">Color</label>
           <input type="color" id="workspace-color" value="#4f5bd5">
         </div>
         <div class="icon-picker">
@@ -339,8 +378,8 @@
     <!-- Rename Workspace Modal -->
     <div id="rename-workspace-modal" class="modal">
       <div class="modal-content">
-        <h3>Rename Workspace</h3>
-        <input type="text" id="rename-workspace-name" placeholder="Workspace Name">
+        <h3>Edit Workspace</h3>
+        <input type="text" id="rename-workspace-name" placeholder="Workspace Name" aria-label="Workspace name" maxlength="60">
         <div class="color-picker">
           <label for="rename-workspace-color">Color</label>
           <input type="color" id="rename-workspace-color" value="#4f5bd5">
@@ -380,7 +419,7 @@
     <div id="rename-collection-modal" class="modal">
       <div class="modal-content">
         <h3>Rename Collection</h3>
-        <input type="text" id="rename-collection-name" placeholder="Collection Name">
+        <input type="text" id="rename-collection-name" placeholder="Collection Name" aria-label="Collection name">
         <div class="modal-actions">
           <button id="cancel-rename-collection" class="button secondary">Cancel</button>
           <button id="confirm-rename-collection" class="button primary">Save</button>
@@ -436,15 +475,29 @@
       </div>
     </div>
 
+    <!-- Confirmation dialog (see app/components/dialogs.js). Kept last so it
+         stacks above any modal that asks the question. -->
+    <div id="confirm-modal" class="modal">
+      <div class="modal-content confirm-modal-content">
+        <h3 id="confirm-modal-title">Are you sure?</h3>
+        <p id="confirm-modal-message" class="confirm-modal-message"></p>
+        <div class="modal-actions">
+          <button id="confirm-modal-cancel" class="button secondary" type="button">Cancel</button>
+          <button id="confirm-modal-ok" class="button primary" type="button">Confirm</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Bulk Operations Bar -->
     <div id="bulk-operations-bar" class="bulk-operations-bar" style="display: none;">
       <div class="bulk-ops-left">
-        <span id="bulk-selected-count">0 tabs selected</span>
-        <button id="bulk-deselect-all" class="button secondary small">Deselect All</button>
+        <span id="bulk-selected-count" role="status" aria-live="polite">Click tabs to select them</span>
+        <button id="bulk-deselect-all" class="button secondary small" type="button">Clear</button>
       </div>
       <div class="bulk-ops-right">
-        <button id="bulk-save-tabs" class="button primary small">Save Selected</button>
-        <button id="bulk-delete-tabs" class="button danger small">Delete Selected</button>
+        <button id="bulk-save-tabs" class="button primary small" type="button">Add to collection…</button>
+        <button id="bulk-delete-tabs" class="button danger small" type="button">Delete</button>
+        <button id="bulk-done" class="button secondary small" type="button">Done</button>
       </div>
     </div>
 

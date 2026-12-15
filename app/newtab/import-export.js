@@ -1,56 +1,61 @@
 // Import/export functions for the newtab page
 
 import { showNotification } from './utils.js';
-import dataService from '../services/data.js';
+import dataService, { ImportFormatError } from '../services/data.js';
 
 // Export data
 export async function exportData() {
   try {
     const data = await dataService.exportData();
-    const dataStr = JSON.stringify(data, null, 2);
-    const dataUri =
-      'data:application/json;charset=utf-8,' + encodeURIComponent(dataStr);
+    const file = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
 
-    const exportFileDefaultName = `tab-export-${new Date()
-      .toISOString()
-      .slice(0, 10)}.json`;
-
-    const linkElement = document.createElement('a');
-    linkElement.setAttribute('href', dataUri);
-    linkElement.setAttribute('download', exportFileDefaultName);
-    linkElement.click();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `tab-export-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    // The download reads the address after this function has returned.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (error) {
     console.error('Error exporting data:', error);
-    alert('Error exporting data. Please try again.');
+    showNotification('Could not export your data. Please try again.', 'error');
   }
 }
 
-// Import data
-export async function importData(jsonData) {
+function refreshPage() {
+  document.dispatchEvent(new CustomEvent('newtab:spaces-refresh-needed'));
+  document.dispatchEvent(new CustomEvent('newtab:workspace-changed'));
+}
+
+// Import data from a file the user picked
+export async function importData(file) {
+  let data;
   try {
-    const data = JSON.parse(jsonData);
+    data = JSON.parse(await file.text());
+  } catch (error) {
+    const reason = error instanceof SyntaxError ? 'the file is not valid JSON' : 'the file could not be read';
+    showNotification(`Import failed: ${reason}. Nothing was changed.`, 'error');
+    return;
+  }
 
-    // Use the importData method which handles both formats and merges data
+  try {
     const result = await dataService.importData(data);
-
-    // Reload everything by dispatching events
-    document.dispatchEvent(new CustomEvent('newtab:spaces-refresh-needed'));
-    document.dispatchEvent(new CustomEvent('newtab:workspace-changed'));
-
-    // Show appropriate success message
-    if (result.message) {
-      showNotification(result.message);
-    } else if (result.spaces !== undefined) {
-      showNotification(
+    refreshPage();
+    showNotification(
+      result.message ||
         `Import successful! Added ${result.spaces} spaces, ${result.collections} collections, and ${result.tabs} tabs.`
-      );
-    } else {
-      showNotification('Data imported successfully!');
-    }
+    );
   } catch (error) {
     console.error('Error importing data:', error);
-    alert(
-      `Error importing data: ${error.message}. Please check the file format and try again.`
+    if (error instanceof ImportFormatError) {
+      // Found by the check that runs before anything is stored.
+      showNotification(`${error.message} Nothing was changed.`, 'error');
+      return;
+    }
+    refreshPage();
+    showNotification(
+      'The import stopped halfway, so only part of the file may have been added. You can import it again: what is already there is skipped.',
+      'error'
     );
   }
 }

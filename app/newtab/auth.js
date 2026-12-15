@@ -1,135 +1,64 @@
-// Authentication helpers for the newtab page
+// Authentication helpers for the newtab page and the popup
 
-import { showNotification } from './utils.js';
+import { showNotification } from '../components/notifications.js';
 
-/**
- * Authentication helper function with retry logic
- *
- * NOTE: This app requires authentication. All users must be logged in.
- * If authentication fails, the user is redirected to the login page.
- */
-export async function checkAuthenticationWithRetry(maxRetries = 3, delayMs = 1000) {
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    if (!navigator.onLine) {
-      // console.log("Offline mode: skipping authentication check");
-      // Use offline logic immediately
-      const result = await new Promise(resolve => {
-        chrome.storage.local.get(['cachedUser'], resolve);
-      });
+const CHECK_TIMEOUT_MS = 5000;
+const MONITOR_INTERVAL_MS = 5 * 60 * 1000;
 
-      if (result.cachedUser) {
-        return {
-          authenticated: true,
-          user: result.cachedUser,
-          session: { user: result.cachedUser },
-          offline: true
-        };
-      }
-      // If offline and no cached user, we can't do anything
-      return { authenticated: false, user: null, session: null };
-    }
-
-    try {
-      // console.log(`Authentication check attempt ${attempt}/${maxRetries}`);
-
-      const sessionResp = await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          reject(new Error('Session check timeout'));
-        }, 5000); // 5 second timeout
-
-        chrome.runtime.sendMessage({ action: 'authGetSession' }, (response) => {
-          clearTimeout(timeout);
-          if (chrome.runtime.lastError) {
-            reject(new Error(chrome.runtime.lastError.message));
-          } else {
-            resolve(response);
-          }
-        });
-      });
-
-      if (sessionResp?.success && sessionResp?.data?.session?.user) {
-        return {
-          authenticated: true,
-          user: sessionResp.data.session.user,
-          session: sessionResp.data.session,
-        };
-      }
-
-      // If we get a successful response but no session, user is not authenticated
-      if (sessionResp?.success && !sessionResp?.data?.session) {
-        console.log('No active session found');
-        return { authenticated: false, user: null, session: null };
-      }
-
-      // If we get an error response, log it and potentially retry
-      if (sessionResp?.error) {
-        console.warn(
-          `Session check failed (attempt ${attempt}):`,
-          sessionResp.error
-        );
-        if (attempt < maxRetries) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          continue;
-        }
-      }
-    } catch (error) {
-      console.error(`Authentication check error (attempt ${attempt}):`, error);
-      if (attempt < maxRetries) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        continue;
-      }
-    }
+// One question to the worker: `{ status: 'signed-in' | 'signed-out' | 'unknown', user }`.
+async function askWorker() {
+  let timer;
+  try {
+    const response = await Promise.race([
+      chrome.runtime.sendMessage({ action: 'authGetSession' }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Session check timeout')), CHECK_TIMEOUT_MS);
+      }),
+    ]);
+    if (!response?.success) throw new Error(response?.error || 'No answer');
+    const user = response.data?.session?.user || null;
+    return { status: user ? 'signed-in' : 'signed-out', user };
+  } catch (error) {
+    console.warn('Session check failed:', error?.message || error);
+    return { status: 'unknown', user: null };
+  } finally {
+    clearTimeout(timer);
   }
-
-  // All retries failed
-  console.error('All authentication attempts failed');
-
-  // OFFLINE FALLBACK: If offline, try to use cached user
-  if (!navigator.onLine) {
-    console.log('Offline mode: checking for cached user');
-    const result = await new Promise(resolve => {
-      chrome.storage.local.get(['cachedUser'], resolve);
-    });
-
-    if (result.cachedUser) {
-      console.log('Using cached user for offline mode');
-      // Don't show notification here as it might be annoying on every check
-      // We'll let the UI indicate offline status if needed
-      return {
-        authenticated: true,
-        user: result.cachedUser,
-        session: { user: result.cachedUser }, // Mock session
-        offline: true
-      };
-    }
-  }
-
-  return { authenticated: false, user: null, session: null };
 }
 
-// Session monitoring function to handle session expiration gracefully
-export function startSessionMonitoring() {
-  // Check session every 5 minutes
-  setInterval(async () => {
-    // Don't check if offline to avoid unnecessary errors
-    if (!navigator.onLine) return;
-
-    try {
-      const sessionResult = await checkAuthenticationWithRetry(1, 0); // Single attempt, no delay
-      if (!sessionResult.authenticated) {
-        console.log('Session expired, redirecting to login');
-        showNotification(
-          'Your session has expired. Please log in again.',
-          'warning'
-        );
-        setTimeout(() => {
-          window.location.href = chrome.runtime.getURL(
-            'app/pages/auth.html'
-          );
-        }, 2000);
-      }
-    } catch (error) {
-      console.warn('Session monitoring check failed:', error);
+/**
+ * Who is using this page. Every user must be signed in, but a check that
+ * could not be made (offline, server trouble) says nothing about that: then
+ * the last known user keeps working with the data on this device, and
+ * `offline` is true. `signedOut` is only true when there is no one to show
+ * data for, or the session is known to be over.
+ */
+export async function checkAuthentication() {
+  const { cachedUser } = await chrome.storage.local.get(['cachedUser']);
+  if (navigator.onLine) {
+    // With a known user the page can open after one failed check; without
+    // one there is nothing to show, so it is worth asking again.
+    const attempts = cachedUser ? 1 : 3;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const { status, user } = await askWorker();
+      if (status !== 'unknown') return { signedOut: status === 'signed-out', user, offline: false };
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-  }, 5 * 60 * 1000); // 5 minutes
+  }
+  return { signedOut: !cachedUser, user: cachedUser || null, offline: true };
+}
+
+export function goToSignIn() {
+  window.location.href = chrome.runtime.getURL('app/pages/auth.html');
+}
+
+/** Send the user to the sign-in page when the session ends for good. */
+export function startSessionMonitoring() {
+  setInterval(async () => {
+    if (!navigator.onLine) return;
+    const { status } = await askWorker();
+    if (status !== 'signed-out') return;
+    showNotification('Your session has expired. Please log in again.', 'warning');
+    setTimeout(goToSignIn, 2000);
+  }, MONITOR_INTERVAL_MS);
 }

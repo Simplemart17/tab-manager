@@ -1,157 +1,108 @@
 // app/services/search.js
 import dataService from './data.js';
 
-class SearchService {
-  constructor() {
-    this.initialized = false;
+// Start of the period each "Date Added" choice covers
+function periodStart(period, now) {
+  const start = new Date(now);
+  switch (period) {
+    case 'today':
+      start.setHours(0, 0, 0, 0);
+      break;
+    case 'week':
+      start.setDate(start.getDate() - 7);
+      break;
+    case 'month':
+      start.setMonth(start.getMonth() - 1);
+      break;
+    case 'year':
+      start.setFullYear(start.getFullYear() - 1);
+      break;
+    default:
+      return null;
   }
+  return start.getTime();
+}
 
-  async init() {
-    if (this.initialized) return;
-    await dataService.init();
-    this.initialized = true;
+// Tabs that came from another device, or were saved by an older version,
+// carry no date of their own. They are at least as new as their collection.
+function addedAt(tab, collection) {
+  const time = new Date(tab.addedAt ?? collection.createdAt ?? NaN).getTime();
+  return Number.isNaN(time) ? null : time;
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (_) {
+    return null;
   }
+}
 
-  /**
-   * Search tabs across all collections with filters
-   * @param {string} query - The search query
-   * @param {Object} filters - Optional filters
-   * @param {string} filters.collectionName - Filter by collection name
-   * @param {string} filters.spaceId - Filter by space ID
-   * @param {string} filters.dateAdded - Filter by date added (format: 'today', 'week', 'month', 'year')
-   * @param {string} filters.urlDomain - Filter by URL domain
-   * @returns {Promise<Array>} - Array of search results with tab and collection info
-   */
-  async searchTabs(query, filters = {}) {
-    await this.init();
-    
-    // Get all collections
-    const collections = await dataService.getCollections();
-    
-    // Prepare results array
-    const results = [];
-    
-    // Normalize query for case-insensitive search
-    const normalizedQuery = query.toLowerCase();
-    
-    // Process each collection
-    for (const collection of collections) {
-      // Apply collection name filter if specified
-      if (filters.collectionName && 
-          !collection.name.toLowerCase().includes(filters.collectionName.toLowerCase())) {
-        continue;
+/**
+ * Tabs matching a search, as `[{ tab, collection }]`.
+ * @param {Array} collections
+ * @param {string} query - looked for in titles and addresses; empty matches all
+ * @param {Object} filters
+ * @param {string} filters.collectionName - exact collection name
+ * @param {string} filters.spaceId
+ * @param {string} filters.dateAdded - 'today', 'week', 'month' or 'year'
+ * @param {string} filters.urlDomain - exact host name
+ */
+export function findTabs(collections, query, filters = {}, now = Date.now()) {
+  const text = query.trim().toLowerCase();
+  const since = filters.dateAdded ? periodStart(filters.dateAdded, now) : null;
+  const results = [];
+
+  for (const collection of collections) {
+    if (filters.collectionName && collection.name !== filters.collectionName) continue;
+    if (filters.spaceId && collection.spaceId !== filters.spaceId) continue;
+    const tabs = collection.tabs || [];
+
+    for (const tab of tabs) {
+      if (text && !`${tab.title || ''}\n${tab.url || ''}`.toLowerCase().includes(text)) continue;
+      if (filters.urlDomain && hostOf(tab.url) !== filters.urlDomain) continue;
+      if (since !== null) {
+        const added = addedAt(tab, collection);
+        if (added === null || added < since) continue;
       }
-      
-      // Apply space filter if specified
-      if (filters.spaceId && collection.spaceId !== filters.spaceId) {
-        continue;
-      }
-      
-      // Process tabs in this collection
-      const tabs = collection.tabs || [];
-      
-      for (const tab of tabs) {
-        // Check if tab matches the search query
-        const titleMatch = tab.title && tab.title.toLowerCase().includes(normalizedQuery);
-        const urlMatch = tab.url && tab.url.toLowerCase().includes(normalizedQuery);
-        
-        if (!titleMatch && !urlMatch && normalizedQuery.trim() !== '') {
-          continue; // Skip if no match and we have a query
-        }
-        
-        // Apply URL domain filter if specified
-        if (filters.urlDomain) {
-          try {
-            const url = new URL(tab.url);
-            const domain = url.hostname;
-            if (!domain.includes(filters.urlDomain.toLowerCase())) {
-              continue;
-            }
-          } catch (e) {
-            // Skip tabs with malformed URLs when domain filter is active
-            continue;
-          }
-        }
-        
-        // Apply date filter if specified
-        if (filters.dateAdded) {
-          const tabDate = new Date(tab.addedAt);
-          const now = new Date();
-          let valid = false;
-          
-          switch (filters.dateAdded) {
-            case 'today':
-              valid = tabDate.toDateString() === now.toDateString();
-              break;
-            case 'week':
-              const weekAgo = new Date();
-              weekAgo.setDate(now.getDate() - 7);
-              valid = tabDate >= weekAgo;
-              break;
-            case 'month':
-              const monthAgo = new Date();
-              monthAgo.setMonth(now.getMonth() - 1);
-              valid = tabDate >= monthAgo;
-              break;
-            case 'year':
-              const yearAgo = new Date();
-              yearAgo.setFullYear(now.getFullYear() - 1);
-              valid = tabDate >= yearAgo;
-              break;
-            default:
-              valid = true;
-          }
-          
-          if (!valid) continue;
-        }
-        
-        // Add to results
-        results.push({
-          tab,
-          collection: {
-            id: collection.id,
-            name: collection.name,
-            spaceId: collection.spaceId
-          }
-        });
-      }
+      results.push({
+        tab,
+        collection: {
+          id: collection.id,
+          name: collection.name,
+          spaceId: collection.spaceId,
+          note: collection.note,
+          totalTabs: tabs.length,
+        },
+      });
     }
-    
-    return results;
   }
-  
-  /**
-   * Get available filter options based on current data
-   * @returns {Promise<Object>} - Object containing filter options
-   */
+  return results;
+}
+
+class SearchService {
+  async searchTabs(query, filters = {}) {
+    return findTabs(await dataService.getCollections(), query, filters);
+  }
+
+  /** What the filters can be set to, based on the saved data. */
   async getFilterOptions() {
-    await this.init();
-    
-    // Get all collections and spaces
     const collections = await dataService.getCollections();
     const spaces = await dataService.getSpaces();
-    
-    // Extract unique collection names
-    const collectionNames = [...new Set(collections.map(c => c.name))];
-    
-    // Extract unique domains from all tabs
+    const byName = (a, b) => a.localeCompare(b);
+
     const domains = new Set();
-    collections.forEach(collection => {
-      (collection.tabs || []).forEach(tab => {
-        try {
-          const url = new URL(tab.url);
-          domains.add(url.hostname);
-        } catch (e) {
-          // Skip invalid URLs
-        }
+    collections.forEach((collection) => {
+      (collection.tabs || []).forEach((tab) => {
+        const host = hostOf(tab.url);
+        if (host) domains.add(host);
       });
     });
-    
+
     return {
-      collections: collectionNames,
-      spaces,
-      domains: [...domains],
-      dateOptions: ['today', 'week', 'month', 'year']
+      collections: [...new Set(collections.map((c) => c.name))].sort(byName),
+      spaces: [...spaces].sort((a, b) => byName(a.name, b.name)),
+      domains: [...domains].sort(byName),
     };
   }
 }

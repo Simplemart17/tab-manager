@@ -9,14 +9,13 @@ import {
 } from './state.js';
 import smartGroupingService from '../services/smart-grouping.js';
 import dataService from '../services/data.js';
+import { confirmDialog } from '../components/dialogs.js';
+import { sortSpaces } from '../utils/ordering.js';
 
 // Show smart group modal
 export function showSmartGroupModal() {
   chrome.tabs.query({}, async (tabs) => {
-    // Filter out the current tab (new tab page)
-    const validTabs = tabs.filter((tab) => !tab.url.includes('chrome://newtab'));
-
-    setSuggestedGroups(smartGroupingService.suggestGroups(validTabs));
+    setSuggestedGroups(smartGroupingService.suggestGroups(tabs));
 
     if (suggestedGroups.length === 0) {
       showNotification('No smart groups found. Try opening more tabs from the same site!', 'warning');
@@ -27,7 +26,7 @@ export function showSmartGroupModal() {
     const spaceSelect = document.getElementById('smart-group-space');
     if (spaceSelect) {
       spaceSelect.innerHTML = '';
-      const spaces = await dataService.getSpaces();
+      const spaces = sortSpaces(await dataService.getSpaces());
       spaces.forEach(space => {
         const option = document.createElement('option');
         option.value = space.id;
@@ -90,7 +89,10 @@ export function renderSmartGroups() {
 
     // Expand/Collapse toggle
     const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
     toggleBtn.className = 'smart-group-toggle';
+    toggleBtn.setAttribute('aria-label', `Show the tabs in ${group.name}`);
+    toggleBtn.setAttribute('aria-expanded', 'false');
     toggleBtn.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="6 9 12 15 18 9"></polyline>
@@ -99,7 +101,7 @@ export function renderSmartGroups() {
     toggleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       e.preventDefault(); // Prevent checkbox toggle
-      groupEl.classList.toggle('expanded');
+      toggleBtn.setAttribute('aria-expanded', String(groupEl.classList.toggle('expanded')));
     });
 
     header.appendChild(checkbox);
@@ -144,7 +146,7 @@ export async function saveSmartGroups() {
   const selectedIndices = Array.from(checkboxes).map(cb => parseInt(cb.dataset.groupIndex));
 
   if (selectedIndices.length === 0) {
-    alert('Please select at least one group to save');
+    showNotification('Select at least one group to save.', 'warning');
     return;
   }
 
@@ -185,18 +187,32 @@ export async function saveSmartGroups() {
       group.tabs.forEach(tab => tabsToClose.push(tab.id));
     }
 
-    // Ask if user wants to close the grouped tabs
-    if (confirm(`Saved ${savedCount} groups. Do you want to close these ${tabsToClose.length} tabs now?`)) {
-      chrome.tabs.remove(tabsToClose);
-    }
-
     // Dispatch event to reload collections
     document.dispatchEvent(new CustomEvent('newtab:workspace-changed'));
     hideSmartGroupModal();
-    showNotification(`Created ${savedCount} smart collections successfully`);
+    showNotification(`Created ${savedCount} smart collection${savedCount !== 1 ? 's' : ''}`);
 
+    // The tabs are saved now; offer to close them. Not awaited: the saving is
+    // done, and the Save button must not wait for this answer.
+    offerToClose(tabsToClose, savedCount);
   } catch (error) {
     console.error('Error saving smart groups:', error);
-    alert('Error saving smart groups. Please try again.');
+    showNotification('Could not save the groups. Please try again.', 'error');
   }
+}
+
+async function offerToClose(tabIds, savedCount) {
+  const tabCount = tabIds.length;
+  const closeThem = await confirmDialog({
+    title: 'Close the saved tabs?',
+    message: `${tabCount} open tab${tabCount !== 1 ? 's are' : ' is'} now saved in ${savedCount} collection${savedCount !== 1 ? 's' : ''}. You can reopen ${tabCount !== 1 ? 'them' : 'it'} from there at any time.`,
+    confirmLabel: `Close ${tabCount} tab${tabCount !== 1 ? 's' : ''}`,
+    cancelLabel: 'Keep them open',
+  });
+  if (!closeThem) return;
+  // One by one: some may have been closed by hand in the meantime, and one
+  // missing tab makes Chrome refuse the whole list.
+  const results = await Promise.allSettled(tabIds.map((id) => chrome.tabs.remove(id)));
+  const failed = results.filter((result) => result.status === 'rejected').length;
+  if (failed > 0) console.warn(`${failed} tabs could not be closed; they were probably closed already.`);
 }
