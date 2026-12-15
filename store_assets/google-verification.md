@@ -80,7 +80,7 @@ The usual reasons for a refusal are a domain that is not verified in Search Cons
 
 ## 6. Chrome Web Store
 
-1. `version` in `manifest.json` is 1.1.0. Raise it for every later upload.
+1. `version` in `manifest.json` is 1.1.0. Raise it for every later upload with `npm run bump -- patch` (or `minor`, `major`).
 2. Run `npm run package`, which also builds, and upload the zip. The text for the listing is in `store_assets/description.md`. If the upload complains about `key`, remove that line from the uploaded copy only.
 3. Enter the privacy policy address on the Privacy tab.
 4. Explain the permissions:

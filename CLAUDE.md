@@ -16,6 +16,9 @@ npm run build:bg       # background service worker → dist/background.js
 npm run build:newtab   # new tab page JS → dist/newtab.js
 npm run build:popup    # popup JS → dist/popup.js
 
+# Raise the version in manifest.json, package.json and package-lock.json
+npm run bump -- patch  # or minor, major, or a number such as 1.2.3
+
 # Package for Chrome Web Store upload (always builds first)
 npm run package        # builds, then outputs release/simple-tab-plus-v{version}.zip
 

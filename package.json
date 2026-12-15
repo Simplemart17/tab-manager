@@ -8,6 +8,7 @@
     "build:newtab": "esbuild app/newtab/index.js --bundle --format=esm --platform=browser --outfile=dist/newtab.js",
     "build:popup": "esbuild app/utils/popup.js --bundle --format=esm --platform=browser --outfile=dist/popup.js",
     "build": "npm run build:bg && npm run build:newtab && npm run build:popup",
+    "bump": "node scripts/bump-version.mjs",
     "package": "bash ./scripts/package-extension.sh",
     "test": "NODE_NO_WARNINGS=1 node --experimental-test-module-mocks --test test/",
     "lint": "eslint app test --ext .js,.mjs"

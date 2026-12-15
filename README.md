@@ -53,6 +53,7 @@ After changing any JavaScript, run `npm run build` again and press the reload bu
 | `npm run build` | Bundles the background worker, the new tab page and the popup into `dist/` |
 | `npm test` | Runs the tests in `test/` |
 | `npm run lint` | Checks `app/` and `test/` with ESLint |
+| `npm run bump -- patch` | Raises the version everywhere it is written (`patch`, `minor`, `major` or a number such as `1.2.3`) |
 | `npm run package` | Builds everything and makes a zip for the Chrome Web Store in `release/` |
 
 ## How it is built
